@@ -12,7 +12,7 @@ func _initialize() -> void:
 
 
 func _test_acceleration_and_coast() -> void:
-    var dynamics: RefCounted = KartDynamicsScript.new()
+    var dynamics: Variant = KartDynamicsScript.new()
     var local_velocity: Vector3 = Vector3.ZERO
     var state: Dictionary = {}
     for _i in range(240):
@@ -27,7 +27,7 @@ func _test_acceleration_and_coast() -> void:
 
 
 func _test_braking() -> void:
-    var dynamics: RefCounted = KartDynamicsScript.new()
+    var dynamics: Variant = KartDynamicsScript.new()
     var local_velocity: Vector3 = Vector3(0.0, 0.0, -12.0)
     var state: Dictionary = {}
     for _i in range(120):
@@ -37,7 +37,7 @@ func _test_braking() -> void:
 
 
 func _test_steering_response() -> void:
-    var dynamics: RefCounted = KartDynamicsScript.new()
+    var dynamics: Variant = KartDynamicsScript.new()
     var local_velocity: Vector3 = Vector3(0.0, 0.0, -10.0)
     var state: Dictionary = {}
     for _i in range(120):
