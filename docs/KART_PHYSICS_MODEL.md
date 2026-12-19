@@ -8,6 +8,7 @@ This change replaces the previous direct speed/turn-rate arcade controller with 
 - Rolling resistance and quadratic aerodynamic drag.
 - Separate front/rear lateral tyre forces from slip angles.
 - Combined-slip friction circles: braking/drive force reduces the lateral grip available on the same axle.
+- Smooth arctangent tyre-force saturation to avoid an abrupt hard-clamp transition at the grip limit.
 - Approximate longitudinal load transfer between axles using CG height and wheelbase.
 - Yaw moment and yaw inertia, plus the body-frame `-u*r` lateral coupling term.
 - A simple static front/rear load split and an optional rear-grip-reduction debug input on Space.

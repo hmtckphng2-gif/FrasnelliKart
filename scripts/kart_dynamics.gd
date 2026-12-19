@@ -138,8 +138,9 @@ func step(
     rear_long_force_n = clampf(rear_long_force_n, -rear_mu * rear_load_n, rear_mu * rear_load_n)
     var front_lateral_limit_n: float = sqrt(maxf(pow(mu * front_load_n, 2.0) - pow(front_long_force_n, 2.0), 0.0))
     var rear_lateral_limit_n: float = sqrt(maxf(pow(rear_mu * rear_load_n, 2.0) - pow(rear_long_force_n, 2.0), 0.0))
-    front_force_left_n = clampf(front_force_left_n, -front_lateral_limit_n, front_lateral_limit_n)
-    rear_force_left_n = clampf(rear_force_left_n, -rear_lateral_limit_n, rear_lateral_limit_n)
+    # Smooth arctangent saturation avoids a discontinuous tyre-force cliff.
+    front_force_left_n = _smooth_tyre_force(front_force_left_n, front_lateral_limit_n)
+    rear_force_left_n = _smooth_tyre_force(rear_force_left_n, rear_lateral_limit_n)
 
     var longitudinal_accel: float = (front_long_force_n + rear_long_force_n - aero_drag_n - rolling_n) / mass_kg
     longitudinal_speed += longitudinal_accel * dt
@@ -187,3 +188,9 @@ func step(
         "front_slip_angle": front_slip_angle_rad,
         "rear_slip_angle": rear_slip_angle_rad
     }
+
+
+func _smooth_tyre_force(raw_force_n: float, limit_n: float) -> float:
+    if limit_n <= 0.001:
+        return 0.0
+    return limit_n * (2.0 / PI) * atan((PI * 0.5) * raw_force_n / limit_n)
