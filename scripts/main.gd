@@ -1,0 +1,408 @@
+extends Node3D
+
+@onready var _world_env: WorldEnvironment = $WorldEnvironment
+@onready var _track: Node3D = $TrackGenerator
+@onready var _kart: CharacterBody3D = $Kart
+@onready var _cam: Camera3D = $ChaseCamera
+@onready var _hud: CanvasLayer = $HUD
+
+var _engine_audio: AudioStreamPlayer3D
+var _minimap: Control
+var _lbl_status: Label
+var _lbl_speed: Label
+var _lbl_speed_racer: Label
+var _lbl_sector: Label
+var _lbl_lap: Label
+var _lbl_time: Label
+var _lbl_best: Label
+var _lbl_warn: Label
+
+const CAM_MODES: int = 3
+
+var _cam_mode: int = 0
+var _closest_idx: int = 0
+var _max_idx_reached: int = 0
+var _current_sector_idx: int = -1
+var _lap_num: int = 1
+var _lap_time: float = 0.0
+var _best_lap: float = -1.0
+var _last_lap: float = -1.0
+var _lap_started: bool = false
+var _r_was_pressed: bool = false
+var _c_was_pressed: bool = false
+
+
+func _ready() -> void:
+	_setup_sky_environment()
+	_track.call("build_track")
+
+	var pts: Array[Vector3] = _track.get("points")
+	var tans: Array[Vector3] = _track.get("tangents")
+	if pts.size() > 0:
+		var start_pos: Vector3 = pts[0] - tans[0] * 3.5
+		_kart.call("set_spawn", start_pos, tans[0])
+		var init_info: Dictionary = _track.call("find_closest_index", start_pos, 0)
+		_closest_idx = int(init_info["idx"])
+
+	_setup_engine_audio()
+	_build_hud()
+	if _minimap != null:
+		_minimap.call("setup", pts)
+	_snap_camera()
+
+
+func _setup_engine_audio() -> void:
+	var audio_path: String = "res://res/audio/kart_engine.ogg"
+	if not ResourceLoader.exists(audio_path):
+		audio_path = "res://audio/kart_engine.ogg"
+	if not ResourceLoader.exists(audio_path):
+		return
+
+	var res: Resource = load(audio_path)
+	if res is AudioStreamOggVorbis:
+		var ogg: AudioStreamOggVorbis = res as AudioStreamOggVorbis
+		ogg.loop = true
+	if res is AudioStream:
+		_engine_audio = AudioStreamPlayer3D.new()
+		_engine_audio.name = "KartSound"
+		_engine_audio.stream = res as AudioStream
+		_engine_audio.volume_db = -12.0
+		_engine_audio.max_db = -6.0
+		_engine_audio.unit_size = 12.0
+		_kart.add_child(_engine_audio)
+		_engine_audio.play()
+
+
+func _setup_sky_environment() -> void:
+	var env: Environment = Environment.new()
+	var sky: Sky = Sky.new()
+	var sky_mat: ProceduralSkyMaterial = ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.15, 0.35, 0.62)
+	sky_mat.sky_horizon_color = Color(0.88, 0.65, 0.41)
+	sky_mat.ground_bottom_color = Color(0.18, 0.25, 0.12)
+	sky_mat.ground_horizon_color = Color(0.68, 0.58, 0.48)
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.background_mode = Environment.BG_SKY
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.65
+	_world_env.environment = env
+
+
+func _make_panel(pos: Vector2, anchor_preset: int) -> PanelContainer:
+	var panel: PanelContainer = PanelContainer.new()
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.08, 0.11, 0.72)
+	sb.corner_radius_top_left = 10
+	sb.corner_radius_top_right = 10
+	sb.corner_radius_bottom_left = 10
+	sb.corner_radius_bottom_right = 10
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.set_anchors_preset(anchor_preset)
+	panel.position = pos
+	return panel
+
+
+func _make_label(text: String, font_size: int, color: Color = Color.WHITE) -> Label:
+	var l: Label = Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	return l
+
+
+func _build_hud() -> void:
+	# Oben links: Strecken-Status
+	var is_real: bool = bool(_track.get("is_real_frasnelli"))
+	var title: String = str(_track.get("track_title"))
+	var p_status: PanelContainer = _make_panel(Vector2(18, 18), Control.PRESET_TOP_LEFT)
+	var status_col: Color = Color(0.42, 0.92, 0.56) if is_real else Color(1.0, 0.80, 0.36)
+	_lbl_status = _make_label(title, 15, status_col)
+	p_status.add_child(_lbl_status)
+	_hud.add_child(p_status)
+
+	# Oben rechts: Rundenzeit
+	var p_time: PanelContainer = _make_panel(Vector2.ZERO, Control.PRESET_TOP_RIGHT)
+	p_time.offset_left = -230
+	p_time.offset_top = 18
+	p_time.offset_right = -18
+	p_time.offset_bottom = 118
+	var vb: VBoxContainer = VBoxContainer.new()
+	_lbl_lap = _make_label("Runde 1", 16, Color(0.92, 0.94, 0.98))
+	_lbl_time = _make_label("00:00.00", 26, Color.WHITE)
+	_lbl_best = _make_label("Beste: --:--.--", 14, Color(0.75, 0.82, 0.90))
+	vb.add_child(_lbl_lap)
+	vb.add_child(_lbl_time)
+	vb.add_child(_lbl_best)
+	p_time.add_child(vb)
+	_hud.add_child(p_time)
+
+	# Unten links: Geschwindigkeit, Sektor, Tempo-Hinweis & Steuerung
+	var p_spd: PanelContainer = _make_panel(Vector2.ZERO, Control.PRESET_BOTTOM_LEFT)
+	p_spd.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	p_spd.offset_left = 18
+	p_spd.offset_top = -156
+	p_spd.offset_right = 540
+	p_spd.offset_bottom = -18
+	var vb2: VBoxContainer = VBoxContainer.new()
+	_lbl_speed = _make_label("0 km/h", 30, Color.WHITE)
+	_lbl_sector = _make_label("Sektor: --", 16, Color(0.80, 0.84, 0.90))
+	_lbl_speed_racer = _make_label("", 14, Color(0.2, 0.85, 0.3))
+	var lbl_ctrl: Label = _make_label("WASD / Pfeile: Fahren  |  Leertaste: Drift  |  C: Kamera  |  R: Start", 13, Color(0.80, 0.84, 0.90))
+	vb2.add_child(_lbl_speed)
+	vb2.add_child(_lbl_sector)
+	vb2.add_child(_lbl_speed_racer)
+	vb2.add_child(lbl_ctrl)
+	p_spd.add_child(vb2)
+	_hud.add_child(p_spd)
+
+	# Warnung Mitte oben (Falsche Richtung / Rasen)
+	_lbl_warn = _make_label("", 24, Color(1.0, 0.35, 0.25))
+	_lbl_warn.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_lbl_warn.offset_left = -180
+	_lbl_warn.offset_right = 180
+	_lbl_warn.offset_top = 72
+	_lbl_warn.offset_bottom = 112
+	_lbl_warn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hud.add_child(_lbl_warn)
+
+	# Unten rechts: Minimap
+	var mm_script: Script = load("res://scripts/minimap.gd")
+	_minimap = Control.new()
+	_minimap.set_script(mm_script)
+	_minimap.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_minimap.custom_minimum_size = Vector2(178, 138)
+	_minimap.offset_left = -196
+	_minimap.offset_top = -156
+	_minimap.offset_right = -18
+	_minimap.offset_bottom = -18
+	_minimap.size = Vector2(178, 138)
+	_hud.add_child(_minimap)
+
+
+func _process(delta: float) -> void:
+	var r_down: bool = Input.is_physical_key_pressed(KEY_R)
+	if r_down and not _r_was_pressed:
+		_kart.call("reset_kart")
+		var init_info: Dictionary = _track.call("find_closest_index", _kart.global_position, 0)
+		_closest_idx = int(init_info["idx"])
+		_max_idx_reached = 0
+		_current_sector_idx = -1
+		_lap_time = 0.0
+		_lap_started = false
+		_snap_camera()
+	_r_was_pressed = r_down
+
+	var c_down: bool = Input.is_physical_key_pressed(KEY_C)
+	if c_down and not _c_was_pressed:
+		_cam_mode = (_cam_mode + 1) % CAM_MODES
+	_c_was_pressed = c_down
+
+	_update_camera(delta)
+	_update_lap_and_hud(delta)
+
+
+func _desired_cam_pose() -> Dictionary:
+	var kp: Vector3 = _kart.global_position
+	var fwd: Vector3 = -_kart.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.0001:
+		fwd = Vector3.RIGHT
+	fwd = fwd.normalized()
+
+	if _cam_mode == 0:
+		return {
+			"pos": kp - fwd * 6.0 + Vector3.UP * 2.55,
+			"look": kp + fwd * 4.5 + Vector3.UP * 0.75
+		}
+	elif _cam_mode == 1:
+		return {
+			"pos": kp - fwd * 12.5 + Vector3.UP * 7.2,
+			"look": kp + fwd * 3.0 + Vector3.UP * 0.6
+		}
+	else:
+		return {
+			"pos": kp + fwd * 0.15 + Vector3.UP * 1.18,
+			"look": kp + fwd * 12.0 + Vector3.UP * 0.9
+		}
+
+
+func _snap_camera() -> void:
+	var pose: Dictionary = _desired_cam_pose()
+	_cam.global_position = pose["pos"]
+	_cam.look_at(pose["look"], Vector3.UP)
+
+
+func _update_camera(delta: float) -> void:
+	var pose: Dictionary = _desired_cam_pose()
+	var rate: float = 22.0 if _cam_mode == 2 else 9.0
+	_cam.global_position = _cam.global_position.lerp(pose["pos"], clampf(delta * rate, 0.0, 1.0))
+	_cam.look_at(pose["look"], Vector3.UP)
+
+
+func _fmt_time(t: float) -> String:
+	var mins: int = int(t) / 60
+	var secs: float = t - float(mins * 60)
+	return "%02d:%05.2f" % [mins, secs]
+
+
+func _find_active_corner(s_now: float, corners: Array) -> int:
+	var best_idx: int = -1
+	var best_apex_dist: float = INF
+	for i in range(corners.size()):
+		var entry: Variant = corners[i]
+		if entry is Dictionary:
+			var c: Dictionary = entry
+			var s_start: float = float(c.get("s_start_m", c.get("s_m", -1.0)))
+			var s_end: float = float(c.get("s_end_m", s_start))
+			if s_start >= 0.0 and s_now >= s_start and s_now <= s_end:
+				var s_apex: float = float(c.get("s_apex_m", (s_start + s_end) * 0.5))
+				var d: float = absf(s_now - s_apex)
+				if d < best_apex_dist:
+					best_apex_dist = d
+					best_idx = i
+	return best_idx
+
+
+func _find_next_corner(s_now: float, total_len: float, corners: Array) -> Dictionary:
+	var best_idx: int = -1
+	var best_dist: float = INF
+	for i in range(corners.size()):
+		var entry: Variant = corners[i]
+		if entry is Dictionary:
+			var c: Dictionary = entry
+			var s_start: float = float(c.get("s_start_m", c.get("s_m", -1.0)))
+			if s_start >= 0.0:
+				var d: float = s_start - s_now
+				if d < 0.0:
+					d += maxf(total_len, 1.0)
+				if d < best_dist:
+					best_dist = d
+					best_idx = i
+	return {"idx": best_idx, "dist": best_dist}
+
+
+func _update_lap_and_hud(delta: float) -> void:
+	var pts: Array[Vector3] = _track.get("points")
+	var tans: Array[Vector3] = _track.get("tangents")
+	var widths: Array[float] = _track.get("widths")
+	var cum_dist: Array[float] = _track.get("cum_dist")
+	var total_len: float = float(_track.get("total_length"))
+	var n: int = pts.size()
+	if n < 4:
+		return
+
+	var spd_mps: float = float(_kart.get("speed_mps"))
+	if _engine_audio != null:
+		var spd_ratio: float = clampf(spd_mps / 25.5, 0.0, 1.0)
+		_engine_audio.pitch_scale = lerpf(0.65, 1.85, spd_ratio)
+
+	if not _lap_started and spd_mps > 1.0:
+		_lap_started = true
+	if _lap_started:
+		_lap_time += delta
+
+	var prev_idx: int = _closest_idx
+	var info: Dictionary = _track.call("find_closest_index", _kart.global_position, _closest_idx)
+	_closest_idx = int(info["idx"])
+	var dist_to_center: float = float(info["dist"])
+
+	var half_w: float = widths[_closest_idx] * 0.5
+	var off_track: bool = dist_to_center > (half_w + 0.65)
+	_kart.set("is_off_track", off_track)
+
+	if _closest_idx > _max_idx_reached and _closest_idx < int(float(n) * 0.92):
+		_max_idx_reached = _closest_idx
+
+	# Zielueberfahrt erkennen
+	if prev_idx > int(float(n) * 0.85) and _closest_idx < int(float(n) * 0.15) and _max_idx_reached > int(float(n) * 0.55):
+		_last_lap = _lap_time
+		if _best_lap < 0.0 or _last_lap < _best_lap:
+			_best_lap = _last_lap
+		_lap_num += 1
+		_lap_time = 0.0
+		_max_idx_reached = 0
+
+	# Falsche Richtung erkennen
+	var kart_fwd: Vector3 = -_kart.global_transform.basis.z
+	kart_fwd.y = 0.0
+	if kart_fwd.length_squared() > 0.0001:
+		kart_fwd = kart_fwd.normalized()
+	var wrong_way: bool = (kart_fwd.dot(tans[_closest_idx]) < -0.38) and (spd_mps > 2.2)
+
+	var speed_kph: int = int(round(spd_mps * 3.6))
+	_lbl_speed.text = "%d km/h" % speed_kph
+
+	# Sektor & Kurventempo-Hinweis aus JSON-Kurven (T01-T18)
+	var raw_corners: Variant = _track.get("json_corners")
+	var corners: Array = []
+	if raw_corners is Array:
+		corners = raw_corners
+	if corners.size() > 0 and cum_dist.size() > _closest_idx:
+		var s_now: float = cum_dist[_closest_idx]
+		_current_sector_idx = _find_active_corner(s_now, corners)
+		if _current_sector_idx >= 0:
+			var c_dict: Dictionary = corners[_current_sector_idx]
+			var c_name: String = str(c_dict.get("id", "T%02d" % (_current_sector_idx + 1)))
+			var c_dir_raw: String = str(c_dict.get("direction", ""))
+			var c_dir: String = "R" if c_dir_raw == "right" else ("L" if c_dir_raw == "left" else "")
+			var r_min: float = maxf(float(c_dict.get("r_min_m", 9.0)), 3.0)
+			_lbl_sector.text = "Kurve: %s %s  (R %.1f m)" % [c_name, c_dir, r_min]
+			var target_kph: int = int(round(sqrt(r_min * 9.81 * 1.5) * 3.6))
+			if speed_kph <= target_kph:
+				_lbl_speed_racer.text = "OPTIMAL (<= %d km/h)" % target_kph
+				_lbl_speed_racer.add_theme_color_override("font_color", Color(0.2, 0.85, 0.3))
+			elif speed_kph < int(round(float(target_kph) * 1.2)):
+				_lbl_speed_racer.text = "AM LIMIT (~%d km/h)" % target_kph
+				_lbl_speed_racer.add_theme_color_override("font_color", Color(0.95, 0.82, 0.25))
+			else:
+				_lbl_speed_racer.text = "ZU SCHNELL (Ziel ~%d km/h)" % target_kph
+				_lbl_speed_racer.add_theme_color_override("font_color", Color(0.95, 0.28, 0.22))
+		else:
+			var nxt: Dictionary = _find_next_corner(s_now, total_len, corners)
+			var n_idx: int = int(nxt["idx"])
+			var n_dist: int = int(round(float(nxt["dist"])))
+			if n_idx >= 0:
+				var nc: Dictionary = corners[n_idx]
+				var nc_name: String = str(nc.get("id", "T%02d" % (n_idx + 1)))
+				var nc_dir_raw: String = str(nc.get("direction", ""))
+				var nc_dir: String = "R" if nc_dir_raw == "right" else ("L" if nc_dir_raw == "left" else "")
+				var nc_r: float = maxf(float(nc.get("r_min_m", 9.0)), 3.0)
+				_lbl_sector.text = "Gerade  |  Nächste: %s %s in %d m (R %.1f m)" % [nc_name, nc_dir, n_dist, nc_r]
+				var nc_kph: int = int(round(sqrt(nc_r * 9.81 * 1.5) * 3.6))
+				if n_dist < 28 and speed_kph > int(round(float(nc_kph) * 1.2)):
+					_lbl_speed_racer.text = "BREMSEN! (Ziel ~%d km/h)" % nc_kph
+					_lbl_speed_racer.add_theme_color_override("font_color", Color(0.95, 0.65, 0.20))
+				else:
+					_lbl_speed_racer.text = "VOLLGAS"
+					_lbl_speed_racer.add_theme_color_override("font_color", Color(0.2, 0.85, 0.3))
+			else:
+				_lbl_sector.text = "Sektor: --"
+				_lbl_speed_racer.text = ""
+	else:
+		_current_sector_idx = -1
+		_lbl_sector.text = "Sektor: --"
+		_lbl_speed_racer.text = ""
+
+	_lbl_lap.text = "Runde %d" % _lap_num
+	_lbl_time.text = _fmt_time(_lap_time)
+	if _best_lap >= 0.0:
+		_lbl_best.text = "Beste: %s" % _fmt_time(_best_lap)
+	elif _last_lap >= 0.0:
+		_lbl_best.text = "Letzte: %s" % _fmt_time(_last_lap)
+
+	if wrong_way:
+		_lbl_warn.text = "FALSCHE RICHTUNG!"
+		_lbl_warn.add_theme_color_override("font_color", Color(1.0, 0.30, 0.22))
+	elif off_track:
+		_lbl_warn.text = "RASEN"
+		_lbl_warn.add_theme_color_override("font_color", Color(1.0, 0.82, 0.30))
+	else:
+		_lbl_warn.text = ""
+
+	if _minimap != null:
+		_minimap.call("update_kart", _kart.global_position)

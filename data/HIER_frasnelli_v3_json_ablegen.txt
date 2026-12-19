@@ -1,0 +1,3 @@
+Lege deine Datei frasnelli_v3.json einfach genau in diesen Ordner (data/).
+Beim naechsten Start (F5 in Godot) erkennt das Spiel sie automatisch
+und laedt deine echte Frasnelli-Strecke statt der Demo-Strecke.
