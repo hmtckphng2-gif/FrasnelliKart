@@ -4,7 +4,8 @@ This change replaces the previous direct speed/turn-rate arcade controller with 
 
 ## Model included
 
-- Signed longitudinal speed with a power-limited engine force (6.2 kW starting point, corresponding approximately to the supplied 8.4 PS label).
+- Signed longitudinal speed with an approximate GX390 torque curve (about 16.4 Nm at 3,600 rpm gives roughly 6.2 kW, close to the supplied 8.4 PS label).
+- Centrifugal-clutch engagement based on engine RPM, plus an adjustable fixed drivetrain ratio and loaded rear-tyre radius.
 - Rolling resistance and quadratic aerodynamic drag.
 - Separate front/rear lateral tyre forces from slip angles.
 - Combined-slip friction circles: braking/drive force reduces the lateral grip available on the same axle.
@@ -18,9 +19,9 @@ This change replaces the previous direct speed/turn-rate arcade controller with 
 
 ## Explicit assumptions — calibrate before calling it a training-accurate model
 
-The repository does not yet contain measured kart+driver mass, wheelbase/CG measurements, tyre data, engine torque curve, gear ratio, brake data or measured friction. Therefore `160 kg`, `1.04 m` wheelbase, `42/58` static axle load, tyre cornering stiffness, friction coefficients, yaw inertia, drag area and brake force are **initial tuning assumptions**, not verified Birel ART N-35 XR ST specifications.
+The repository does not yet contain measured kart+driver mass, wheelbase/CG measurements, tyre data, exact GX390 torque curve, sprocket ratio, loaded tyre radius, brake data or measured friction. Therefore `160 kg`, `1.04 m` wheelbase, `42/58` static axle load, tyre cornering stiffness, friction coefficients, yaw inertia, drag area, brake force, `5.2:1` drivetrain ratio and `0.14 m` rear tyre radius are **initial tuning assumptions**, not verified Birel ART N-35 XR ST specifications. The torque curve is an approximate shape consistent with roughly 8.4 PS at 3,600 rpm, not a measured dyno trace.
 
-This remains a planar approximation, not a full four-wheel kart model. Rear inside/outside loads and locked-axle scrub are approximated; it does not yet resolve each tyre contact patch, the exact rear-axle kinematics and chassis-jacking geometry, lateral load transfer at the front axle, tyre temperature/wear, bumps, chassis flex, engine RPM/gear ratio or calibrated force feedback. The jacking and scrub coefficients need calibration from measured kart behaviour. The Space key is a debug rear-grip reduction, not a physical kart handbrake; leave it unused for normal training.
+This remains a planar approximation, not a full four-wheel kart model. Rear inside/outside loads and locked-axle scrub are approximated; it does not yet resolve each tyre contact patch, the exact rear-axle kinematics and chassis-jacking geometry, lateral load transfer at the front axle, tyre temperature/wear, bumps, chassis flex, a measured engine dyno curve, verified sprocket ratio/loaded tyre radius or calibrated force feedback. The jacking and scrub coefficients need calibration from measured kart behaviour. The Space key is a debug rear-grip reduction, not a physical kart handbrake; leave it unused for normal training.
 
 ## Smoke test
 
@@ -30,7 +31,7 @@ With Godot installed, run from the project root:
 godot --headless --path . --script res://tests/kart_dynamics_smoke_test.gd
 ```
 
-The test covers acceleration, coasting, braking, steering response, combined-slip friction-circle limits, longitudinal load transfer and rear inside-wheel unloading/load conservation. It is not a substitute for on-track calibration or a full project launch.
+The test covers acceleration, coasting, braking, steering response, combined-slip friction-circle limits, longitudinal load transfer, rear inside-wheel unloading/load conservation, and engine/clutch state at idle and launch. It is not a substitute for on-track calibration or a full project launch.
 
 ## First calibration data needed
 
@@ -39,3 +40,5 @@ The test covers acceleration, coasting, braking, steering response, combined-sli
 3. Measured speed vs RPM / gearing (if RPM can be read).
 4. GPS speed trace and lap video for acceleration/braking/turning comparisons.
 5. Tyre compound, pressure and surface condition.
+6. Front/rear sprocket tooth counts and loaded rear-tyre rolling radius to replace the provisional 5.2:1 ratio and 0.14 m radius.
+7. Exact GX390 variant / governor setting and a torque or power curve if available.

@@ -10,6 +10,7 @@ func _initialize() -> void:
     _test_combined_tyre_grip()
     _test_longitudinal_load_transfer()
     _test_solid_rear_axle_unloading()
+    _test_engine_and_clutch()
     print("Kart dynamics smoke tests passed.")
     quit(0)
 
@@ -96,3 +97,18 @@ func _test_solid_rear_axle_unloading() -> void:
     assert(outside_load > inside_load, "Cornering should unload the inside rear tyre.")
     assert(absf((inside_load + outside_load) - rear_axle_load) < 0.5, "Rear wheel loads should sum to rear axle load.")
     assert(state.has("rear_axle_scrub_moment_nm"), "Locked axle scrub moment should be available for telemetry.")
+
+
+func _test_engine_and_clutch() -> void:
+    var dynamics: Variant = KartDynamicsScript.new()
+    var state: Dictionary = dynamics.step(1.0 / 120.0, Vector3.ZERO, 0.0, 0.0, false, false)
+    assert(absf(float(state["engine_rpm"]) - 1400.0) < 1.0, "Engine should idle at rest.")
+    assert(float(state["clutch_engagement"]) < 0.01, "Centrifugal clutch should be disengaged at idle.")
+
+    var local_velocity: Vector3 = Vector3.ZERO
+    for _i in range(120):
+        state = dynamics.step(1.0 / 120.0, local_velocity, 1.0, 0.0, false, false)
+        local_velocity = state["local_velocity"]
+    assert(float(state["engine_rpm"]) >= 2700.0, "Full throttle should bring the engine into its governed range.")
+    assert(float(state["clutch_engagement"]) > 0.99, "Clutch should engage above its full engagement RPM.")
+    assert(float(state["engine_torque_nm"]) > 0.0, "Engine torque should be available to telemetry.")

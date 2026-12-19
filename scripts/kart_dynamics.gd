@@ -4,7 +4,14 @@ extends RefCounted
 # not verified factory specifications for the Birel ART N-35 XR ST.
 
 var mass_kg: float = 160.0
-var engine_power_w: float = 6200.0 # 8.4 PS ~= 6.18 kW; rounded starting value
+var engine_power_w: float = 6200.0 # Nominal peak power target, not a measured dyno curve.
+var engine_idle_rpm: float = 1400.0
+var engine_governed_rpm: float = 3600.0
+var clutch_engage_start_rpm: float = 1850.0
+var clutch_engage_full_rpm: float = 2700.0
+var drivetrain_ratio: float = 5.2 # Placeholder; calibrate from front/rear sprocket tooth counts.
+var drivetrain_efficiency: float = 0.85
+var rear_tyre_radius_m: float = 0.14 # Placeholder; measure loaded rolling radius.
 var max_drive_force_n: float = 650.0
 var max_brake_force_n: float = 1050.0
 var max_speed_mps: float = 25.5
@@ -44,6 +51,9 @@ var rear_longitudinal_force_n: float = 0.0
 var rear_inside_wheel_load_n: float = 0.0
 var rear_outside_wheel_load_n: float = 0.0
 var rear_axle_scrub_moment_nm: float = 0.0
+var engine_rpm: float = 1400.0
+var engine_torque_nm: float = 0.0
+var clutch_engagement: float = 0.0
 
 
 func reset() -> void:
@@ -61,6 +71,9 @@ func reset() -> void:
     rear_inside_wheel_load_n = 0.0
     rear_outside_wheel_load_n = 0.0
     rear_axle_scrub_moment_nm = 0.0
+    engine_rpm = engine_idle_rpm
+    engine_torque_nm = 0.0
+    clutch_engagement = 0.0
 
 
 # local_velocity uses Godot local axes: +X is right and -Z is forward.
@@ -80,6 +93,9 @@ func step(
             "is_drifting": false,
             "speed_mps": Vector2(local_velocity.x, local_velocity.z).length(),
             "lateral_accel_mps2": lateral_accel_mps2,
+            "engine_rpm": engine_rpm,
+            "engine_torque_nm": engine_torque_nm,
+            "clutch_engagement": clutch_engagement,
             "front_slip_angle": front_slip_angle_rad,
             "rear_slip_angle": rear_slip_angle_rad
         }
@@ -94,22 +110,36 @@ func step(
     var steer: float = clampf(steer_input, -1.0, 1.0)
     var mu: float = grass_mu if off_track else asphalt_mu
 
-    # GX390 output is power-limited at speed and force-limited at low speed.
+    # GX390 torque curve and centrifugal clutch drive the rear axle.
     var drive_force_n: float = 0.0
     var brake_force_n: float = 0.0
     var reverse_request: float = 0.0
+    var wheel_coupled_rpm: float = speed_abs / maxf(rear_tyre_radius_m, 0.01) * drivetrain_ratio * 60.0 / TAU
     if throttle > 0.0:
         if longitudinal_speed < -0.5:
             brake_force_n = throttle * max_brake_force_n
         else:
+            var throttle_target_rpm: float = engine_idle_rpm + throttle * (engine_governed_rpm - engine_idle_rpm)
+            engine_rpm = clampf(maxf(wheel_coupled_rpm, throttle_target_rpm), engine_idle_rpm, engine_governed_rpm)
+            clutch_engagement = _smoothstep(clutch_engage_start_rpm, clutch_engage_full_rpm, engine_rpm)
+            engine_torque_nm = _gx390_torque_at_rpm(engine_rpm)
             var power_scale: float = 0.62 if off_track else 1.0
-            drive_force_n = minf(max_drive_force_n, engine_power_w * power_scale / maxf(speed_abs, 2.5)) * throttle
+            var wheel_drive_force_n: float = engine_torque_nm * drivetrain_ratio * drivetrain_efficiency / maxf(rear_tyre_radius_m, 0.01)
+            drive_force_n = minf(max_drive_force_n, wheel_drive_force_n * power_scale) * throttle * clutch_engagement
     elif throttle < 0.0:
         if longitudinal_speed > 0.5:
             brake_force_n = -throttle * max_brake_force_n
         else:
             reverse_request = -throttle
             drive_force_n = -minf(max_drive_force_n * reverse_power_fraction, engine_power_w * reverse_power_fraction / maxf(speed_abs, 2.5)) * reverse_request
+            engine_rpm = engine_idle_rpm + reverse_request * (engine_governed_rpm - engine_idle_rpm) * 0.45
+            engine_torque_nm = _gx390_torque_at_rpm(engine_rpm) * reverse_power_fraction
+            clutch_engagement = 1.0
+
+    if absf(throttle) < 0.001 or longitudinal_speed > 0.5:
+        engine_rpm = clampf(maxf(engine_idle_rpm, wheel_coupled_rpm), engine_idle_rpm, engine_governed_rpm)
+        clutch_engagement = _smoothstep(clutch_engage_start_rpm, clutch_engage_full_rpm, wheel_coupled_rpm)
+        engine_torque_nm = _gx390_torque_at_rpm(engine_rpm)
 
     # Rolling resistance and aerodynamic drag oppose motion, not steering.
     var aero_drag_n: float = 0.5 * air_density_kg_m3 * drag_area_m2 * longitudinal_speed * absf(longitudinal_speed)
@@ -213,6 +243,9 @@ func step(
         "rear_inside_wheel_load_n": rear_inside_wheel_load_n,
         "rear_outside_wheel_load_n": rear_outside_wheel_load_n,
         "rear_axle_scrub_moment_nm": rear_axle_scrub_moment_nm,
+        "engine_rpm": engine_rpm,
+        "engine_torque_nm": engine_torque_nm,
+        "clutch_engagement": clutch_engagement,
         "front_lateral_force_n": front_lateral_force_n,
         "rear_lateral_force_n": rear_lateral_force_n,
         "front_longitudinal_force_n": front_longitudinal_force_n,
@@ -226,3 +259,17 @@ func _smooth_tyre_force(raw_force_n: float, limit_n: float) -> float:
     if limit_n <= 0.001:
         return 0.0
     return limit_n * (2.0 / PI) * atan((PI * 0.5) * raw_force_n / limit_n)
+
+
+func _gx390_torque_at_rpm(rpm: float) -> float:
+    # Approximate smooth torque curve; calibrate against the exact engine variant.
+    if rpm <= 1400.0:
+        return 15.0
+    if rpm <= 2500.0:
+        return lerpf(15.0, 18.5, (rpm - 1400.0) / 1100.0)
+    return lerpf(18.5, 16.4, clampf((rpm - 2500.0) / 1100.0, 0.0, 1.0))
+
+
+func _smoothstep(edge0: float, edge1: float, value: float) -> float:
+    var t: float = clampf((value - edge0) / maxf(edge1 - edge0, 0.001), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
