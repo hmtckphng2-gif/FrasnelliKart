@@ -6,17 +6,19 @@ This change replaces the previous direct speed/turn-rate arcade controller with 
 
 - Signed longitudinal speed with a power-limited engine force (6.2 kW starting point, corresponding approximately to the supplied 8.4 PS label).
 - Rolling resistance and quadratic aerodynamic drag.
-- Separate front/rear lateral tyre forces from slip angles, limited by axle normal load and a friction coefficient.
+- Separate front/rear lateral tyre forces from slip angles.
+- Combined-slip friction circles: braking/drive force reduces the lateral grip available on the same axle.
+- Approximate longitudinal load transfer between axles using CG height and wheelbase.
 - Yaw moment and yaw inertia, plus the body-frame `-u*r` lateral coupling term.
 - A simple static front/rear load split and an optional rear-grip-reduction debug input on Space.
 - Existing off-track speed and grip behaviour retained as tunable limits.
-- Slip angle and lateral-acceleration state exposed on the kart node for future telemetry.
+- Slip angles, lateral/longitudinal acceleration, axle loads and yaw rate exposed through `get_telemetry()` for future logging and coaching.
 
 ## Explicit assumptions — calibrate before calling it a training-accurate model
 
 The repository does not yet contain measured kart+driver mass, wheelbase/CG measurements, tyre data, engine torque curve, gear ratio, brake data or measured friction. Therefore `160 kg`, `1.04 m` wheelbase, `42/58` static axle load, tyre cornering stiffness, friction coefficients, yaw inertia, drag area and brake force are **initial tuning assumptions**, not verified Birel ART N-35 XR ST specifications.
 
-This is a planar single-track approximation. It does not yet model per-wheel contact patches, the solid rear axle's detailed inside/outside tyre scrub, load transfer, tyre temperature/wear, bumps, chassis flex, engine RPM/gear ratio or calibrated force feedback. The Space key is a debug rear-grip reduction, not a physical kart handbrake; leave it unused for normal training.
+This is a planar single-track approximation. It approximates longitudinal axle load transfer, but does not yet model lateral load transfer, per-wheel contact patches, the solid rear axle's detailed inside/outside tyre scrub, tyre temperature/wear, bumps, chassis flex, engine RPM/gear ratio or calibrated force feedback. The Space key is a debug rear-grip reduction, not a physical kart handbrake; leave it unused for normal training.
 
 ## Smoke test
 
@@ -26,7 +28,7 @@ With Godot installed, run from the project root:
 godot --headless --path . --script res://tests/kart_dynamics_smoke_test.gd
 ```
 
-The test covers acceleration, coasting, braking and steering response. It is not a substitute for on-track calibration or a full project launch.
+The test covers acceleration, coasting, braking, steering response, combined-slip friction-circle limits and the direction of longitudinal load transfer. It is not a substitute for on-track calibration or a full project launch.
 
 ## First calibration data needed
 

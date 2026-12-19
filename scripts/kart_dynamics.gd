@@ -10,6 +10,7 @@ var max_brake_force_n: float = 1050.0
 var max_speed_mps: float = 25.5
 var grass_max_speed_mps: float = 12.5
 var wheelbase_m: float = 1.04
+var cg_height_m: float = 0.24
 var cg_to_front_m: float = 0.46
 var cg_to_rear_m: float = 0.58
 var front_weight_fraction: float = 0.42
@@ -29,6 +30,13 @@ var yaw_rate_rad_s: float = 0.0
 var front_slip_angle_rad: float = 0.0
 var rear_slip_angle_rad: float = 0.0
 var lateral_accel_mps2: float = 0.0
+var longitudinal_accel_mps2: float = 0.0
+var front_load_n: float = 0.0
+var rear_load_n: float = 0.0
+var front_lateral_force_n: float = 0.0
+var rear_lateral_force_n: float = 0.0
+var front_longitudinal_force_n: float = 0.0
+var rear_longitudinal_force_n: float = 0.0
 
 
 func reset() -> void:
@@ -36,6 +44,13 @@ func reset() -> void:
     front_slip_angle_rad = 0.0
     rear_slip_angle_rad = 0.0
     lateral_accel_mps2 = 0.0
+    longitudinal_accel_mps2 = 0.0
+    front_load_n = 0.0
+    rear_load_n = 0.0
+    front_lateral_force_n = 0.0
+    rear_lateral_force_n = 0.0
+    front_longitudinal_force_n = 0.0
+    rear_longitudinal_force_n = 0.0
 
 
 # local_velocity uses Godot local axes: +X is right and -Z is forward.
@@ -90,11 +105,7 @@ func step(
     var aero_drag_n: float = 0.5 * air_density_kg_m3 * drag_area_m2 * longitudinal_speed * absf(longitudinal_speed)
     var rolling_n: float = rolling_resistance * mass_kg * 9.81 * travel_sign if speed_abs > 0.15 else 0.0
     var brake_direction: float = travel_sign
-    var longitudinal_accel: float = (drive_force_n - brake_direction * brake_force_n - aero_drag_n - rolling_n) / mass_kg
-    longitudinal_speed += longitudinal_accel * dt
-
-    # Front and rear axle normal loads: static split for this first pass.
-    # Dynamic load transfer and per-wheel tyre temperatures are future work.
+    # Front and rear axle loads start from the static distribution.
     var front_load_n: float = mass_kg * 9.81 * front_weight_fraction
     var rear_load_n: float = mass_kg * 9.81 * (1.0 - front_weight_fraction)
     var steer_angle: float = steer * max_steer_angle_rad
@@ -109,9 +120,36 @@ func step(
     var front_force_left_n: float = front_cornering_stiffness_n_rad * front_slip_angle_rad
     var rear_force_left_n: float = rear_cornering_stiffness_n_rad * rear_slip_angle_rad
     var rear_mu: float = mu * (0.62 if debug_rear_grip_reduction else 1.0)
-    front_force_left_n = clampf(front_force_left_n, -mu * front_load_n, mu * front_load_n)
-    rear_force_left_n = clampf(rear_force_left_n, -rear_mu * rear_load_n, rear_mu * rear_load_n)
 
+    # Approximate longitudinal load transfer. Acceleration moves load rearward;
+    # braking moves it forward. Keep both axle loads positive and plausible.
+    var front_brake_share: float = 0.35
+    var front_long_force_n: float = -travel_sign * brake_force_n * front_brake_share
+    var rear_long_force_n: float = drive_force_n - travel_sign * brake_force_n * (1.0 - front_brake_share)
+    var raw_long_force_n: float = front_long_force_n + rear_long_force_n - aero_drag_n - rolling_n
+    var raw_long_accel: float = raw_long_force_n / mass_kg
+    var load_transfer_n: float = mass_kg * raw_long_accel * cg_height_m / maxf(wheelbase_m, 0.1)
+    front_load_n = clampf(front_load_n - load_transfer_n, mass_kg * 9.81 * 0.15, mass_kg * 9.81 * 0.75)
+    rear_load_n = mass_kg * 9.81 - front_load_n
+
+    # Combined-slip friction circle: braking/drive force consumes grip that
+    # would otherwise be available for cornering on the same axle.
+    front_long_force_n = clampf(front_long_force_n, -mu * front_load_n, mu * front_load_n)
+    rear_long_force_n = clampf(rear_long_force_n, -rear_mu * rear_load_n, rear_mu * rear_load_n)
+    var front_lateral_limit_n: float = sqrt(maxf(pow(mu * front_load_n, 2.0) - pow(front_long_force_n, 2.0), 0.0))
+    var rear_lateral_limit_n: float = sqrt(maxf(pow(rear_mu * rear_load_n, 2.0) - pow(rear_long_force_n, 2.0), 0.0))
+    front_force_left_n = clampf(front_force_left_n, -front_lateral_limit_n, front_lateral_limit_n)
+    rear_force_left_n = clampf(rear_force_left_n, -rear_lateral_limit_n, rear_lateral_limit_n)
+
+    var longitudinal_accel: float = (front_long_force_n + rear_long_force_n - aero_drag_n - rolling_n) / mass_kg
+    longitudinal_speed += longitudinal_accel * dt
+    longitudinal_accel_mps2 = longitudinal_accel
+    front_lateral_force_n = front_force_left_n
+    rear_lateral_force_n = rear_force_left_n
+    front_longitudinal_force_n = front_long_force_n
+    rear_longitudinal_force_n = rear_long_force_n
+    self.front_load_n = front_load_n
+    self.rear_load_n = rear_load_n
     lateral_accel_mps2 = (front_force_left_n + rear_force_left_n) / mass_kg
     # Body-frame lateral dynamics include the yaw/longitudinal coupling term.
     lateral_speed_left += (lateral_accel_mps2 - longitudinal_speed * yaw_rate_rad_s) * dt
@@ -139,6 +177,13 @@ func step(
         "is_drifting": is_drifting,
         "speed_mps": speed_mps,
         "lateral_accel_mps2": lateral_accel_mps2,
+        "longitudinal_accel_mps2": longitudinal_accel_mps2,
+        "front_load_n": front_load_n,
+        "rear_load_n": rear_load_n,
+        "front_lateral_force_n": front_lateral_force_n,
+        "rear_lateral_force_n": rear_lateral_force_n,
+        "front_longitudinal_force_n": front_longitudinal_force_n,
+        "rear_longitudinal_force_n": rear_longitudinal_force_n,
         "front_slip_angle": front_slip_angle_rad,
         "rear_slip_angle": rear_slip_angle_rad
     }

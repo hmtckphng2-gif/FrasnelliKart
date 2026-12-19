@@ -15,6 +15,9 @@ var speed_mps: float = 0.0
 var lateral_accel_mps2: float = 0.0
 var front_slip_angle_rad: float = 0.0
 var rear_slip_angle_rad: float = 0.0
+var longitudinal_accel_mps2: float = 0.0
+var front_load_n: float = 0.0
+var rear_load_n: float = 0.0
 var _dynamics: Variant = null
 var is_drifting: bool = false
 var is_off_track: bool = false
@@ -225,6 +228,9 @@ func _physics_process(delta: float) -> void:
 	lateral_accel_mps2 = float(state["lateral_accel_mps2"])
 	front_slip_angle_rad = float(state["front_slip_angle"])
 	rear_slip_angle_rad = float(state["rear_slip_angle"])
+	longitudinal_accel_mps2 = float(state["longitudinal_accel_mps2"])
+	front_load_n = float(state["front_load_n"])
+	rear_load_n = float(state["rear_load_n"])
 
 	if global_position.y < 0.0:
 		global_position.y = 0.0
@@ -246,3 +252,20 @@ func _physics_process(delta: float) -> void:
 		_helmet_node.rotation.z = lerpf(_helmet_node.rotation.z, steer * 0.22, clampf(delta * 8.0, 0.0, 1.0))
 	if _body_visual != null:
 		_body_visual.rotation.z = lerpf(_body_visual.rotation.z, steer * 0.04 * steer_factor, clampf(delta * 10.0, 0.0, 1.0))
+
+
+func get_telemetry() -> Dictionary:
+	return {
+		"speed_mps": speed_mps,
+		"speed_kph": speed_mps * 3.6,
+		"longitudinal_accel_mps2": longitudinal_accel_mps2,
+		"lateral_accel_mps2": lateral_accel_mps2,
+		"lateral_g": lateral_accel_mps2 / 9.81,
+		"front_slip_angle_rad": front_slip_angle_rad,
+		"rear_slip_angle_rad": rear_slip_angle_rad,
+		"front_load_n": front_load_n,
+		"rear_load_n": rear_load_n,
+		"yaw_rate_rad_s": _dynamics.yaw_rate_rad_s if _dynamics != null else 0.0,
+		"is_drifting": is_drifting,
+		"is_off_track": is_off_track
+	}
