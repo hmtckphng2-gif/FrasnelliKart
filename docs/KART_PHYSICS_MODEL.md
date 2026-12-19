@@ -10,6 +10,7 @@ This change replaces the previous direct speed/turn-rate arcade controller with 
 - Combined-slip friction circles: braking/drive force reduces the lateral grip available on the same axle.
 - Smooth arctangent tyre-force saturation to avoid an abrupt hard-clamp transition at the grip limit.
 - Approximate longitudinal load transfer between axles using CG height and wheelbase.
+- Kart-specific solid rear axle approximation: lateral load transfer across the rear track, lateral-acceleration-dependent inside-rear unloading (jacking), and a yaw-resisting scrub moment while the inside tyre remains loaded.
 - Yaw moment and yaw inertia, plus the body-frame `-u*r` lateral coupling term.
 - A simple static front/rear load split and an optional rear-grip-reduction debug input on Space.
 - Existing off-track speed and grip behaviour retained as tunable limits.
@@ -19,7 +20,7 @@ This change replaces the previous direct speed/turn-rate arcade controller with 
 
 The repository does not yet contain measured kart+driver mass, wheelbase/CG measurements, tyre data, engine torque curve, gear ratio, brake data or measured friction. Therefore `160 kg`, `1.04 m` wheelbase, `42/58` static axle load, tyre cornering stiffness, friction coefficients, yaw inertia, drag area and brake force are **initial tuning assumptions**, not verified Birel ART N-35 XR ST specifications.
 
-This is a planar single-track approximation. It approximates longitudinal axle load transfer, but does not yet model lateral load transfer, per-wheel contact patches, the solid rear axle's detailed inside/outside tyre scrub, tyre temperature/wear, bumps, chassis flex, engine RPM/gear ratio or calibrated force feedback. The Space key is a debug rear-grip reduction, not a physical kart handbrake; leave it unused for normal training.
+This remains a planar approximation, not a full four-wheel kart model. Rear inside/outside loads and locked-axle scrub are approximated; it does not yet resolve each tyre contact patch, the exact rear-axle kinematics and chassis-jacking geometry, lateral load transfer at the front axle, tyre temperature/wear, bumps, chassis flex, engine RPM/gear ratio or calibrated force feedback. The jacking and scrub coefficients need calibration from measured kart behaviour. The Space key is a debug rear-grip reduction, not a physical kart handbrake; leave it unused for normal training.
 
 ## Smoke test
 
@@ -29,7 +30,7 @@ With Godot installed, run from the project root:
 godot --headless --path . --script res://tests/kart_dynamics_smoke_test.gd
 ```
 
-The test covers acceleration, coasting, braking, steering response, combined-slip friction-circle limits and the direction of longitudinal load transfer. It is not a substitute for on-track calibration or a full project launch.
+The test covers acceleration, coasting, braking, steering response, combined-slip friction-circle limits, longitudinal load transfer and rear inside-wheel unloading/load conservation. It is not a substitute for on-track calibration or a full project launch.
 
 ## First calibration data needed
 

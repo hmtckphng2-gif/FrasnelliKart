@@ -10,7 +10,11 @@ var max_brake_force_n: float = 1050.0
 var max_speed_mps: float = 25.5
 var grass_max_speed_mps: float = 12.5
 var wheelbase_m: float = 1.04
+var rear_track_width_m: float = 1.08
 var cg_height_m: float = 0.24
+var rear_lateral_load_transfer_fraction: float = 0.72
+var rear_jacking_gain: float = 0.42
+var rear_axle_scrub_coefficient: float = 0.16
 var cg_to_front_m: float = 0.46
 var cg_to_rear_m: float = 0.58
 var front_weight_fraction: float = 0.42
@@ -37,6 +41,9 @@ var front_lateral_force_n: float = 0.0
 var rear_lateral_force_n: float = 0.0
 var front_longitudinal_force_n: float = 0.0
 var rear_longitudinal_force_n: float = 0.0
+var rear_inside_wheel_load_n: float = 0.0
+var rear_outside_wheel_load_n: float = 0.0
+var rear_axle_scrub_moment_nm: float = 0.0
 
 
 func reset() -> void:
@@ -51,6 +58,9 @@ func reset() -> void:
     rear_lateral_force_n = 0.0
     front_longitudinal_force_n = 0.0
     rear_longitudinal_force_n = 0.0
+    rear_inside_wheel_load_n = 0.0
+    rear_outside_wheel_load_n = 0.0
+    rear_axle_scrub_moment_nm = 0.0
 
 
 # local_velocity uses Godot local axes: +X is right and -Z is forward.
@@ -132,15 +142,34 @@ func step(
     front_load_n = clampf(front_load_n - load_transfer_n, mass_kg * 9.81 * 0.15, mass_kg * 9.81 * 0.75)
     rear_load_n = mass_kg * 9.81 - front_load_n
 
+    # A kart's solid rear axle cannot let the rear wheels rotate independently.
+    # Approximate rear lateral load transfer and chassis jacking: the inside
+    # rear tyre unloads in a corner, which is essential for kart rotation.
+    var rear_lateral_transfer_n: float = mass_kg * absf(lateral_accel_mps2) * cg_height_m / maxf(rear_track_width_m, 0.1) * rear_lateral_load_transfer_fraction
+    rear_lateral_transfer_n = minf(rear_lateral_transfer_n, rear_load_n * 0.49)
+    var inside_base_load_n: float = rear_load_n * 0.5 - rear_lateral_transfer_n
+    var outside_base_load_n: float = rear_load_n * 0.5 + rear_lateral_transfer_n
+    var jacking_unload_n: float = minf(maxf(inside_base_load_n, 0.0), rear_load_n * rear_jacking_gain * clampf(absf(lateral_accel_mps2) / 7.0, 0.0, 1.0))
+    rear_inside_wheel_load_n = maxf(inside_base_load_n - jacking_unload_n, 0.0)
+    rear_outside_wheel_load_n = outside_base_load_n + jacking_unload_n
+    var rear_effective_load_n: float = rear_inside_wheel_load_n + rear_outside_wheel_load_n
+
     # Combined-slip friction circle: braking/drive force consumes grip that
     # would otherwise be available for cornering on the same axle.
     front_long_force_n = clampf(front_long_force_n, -mu * front_load_n, mu * front_load_n)
     rear_long_force_n = clampf(rear_long_force_n, -rear_mu * rear_load_n, rear_mu * rear_load_n)
     var front_lateral_limit_n: float = sqrt(maxf(pow(mu * front_load_n, 2.0) - pow(front_long_force_n, 2.0), 0.0))
-    var rear_lateral_limit_n: float = sqrt(maxf(pow(rear_mu * rear_load_n, 2.0) - pow(rear_long_force_n, 2.0), 0.0))
+    var rear_lateral_limit_n: float = sqrt(maxf(pow(rear_mu * rear_effective_load_n, 2.0) - pow(rear_long_force_n, 2.0), 0.0))
     # Smooth arctangent saturation avoids a discontinuous tyre-force cliff.
     front_force_left_n = _smooth_tyre_force(front_force_left_n, front_lateral_limit_n)
     rear_force_left_n = _smooth_tyre_force(rear_force_left_n, rear_lateral_limit_n)
+
+    # Locked-axle scrub: if the inside rear tyre stays loaded, the axle resists
+    # yaw. Chassis jacking reduces this resistance as the inside wheel unloads.
+    var inside_load_ratio: float = rear_inside_wheel_load_n / maxf(rear_effective_load_n, 1.0)
+    var scrub_force_n: float = rear_axle_scrub_coefficient * rear_mu * rear_inside_wheel_load_n * clampf(speed_abs / 8.0, 0.0, 1.5)
+    rear_axle_scrub_moment_nm = -signf(yaw_rate_rad_s) * scrub_force_n * rear_track_width_m * 0.5
+    rear_axle_scrub_moment_nm *= inside_load_ratio
 
     var longitudinal_accel: float = (front_long_force_n + rear_long_force_n - aero_drag_n - rolling_n) / mass_kg
     longitudinal_speed += longitudinal_accel * dt
@@ -156,7 +185,7 @@ func step(
     lateral_speed_left += (lateral_accel_mps2 - longitudinal_speed * yaw_rate_rad_s) * dt
 
     # Yaw moment from the front and rear axle lateral forces.
-    var yaw_moment_nm: float = cg_to_front_m * front_force_left_n - cg_to_rear_m * rear_force_left_n
+    var yaw_moment_nm: float = cg_to_front_m * front_force_left_n - cg_to_rear_m * rear_force_left_n + rear_axle_scrub_moment_nm
     var yaw_accel_rad_s2: float = yaw_moment_nm / maxf(yaw_inertia_kgm2, 1.0)
     yaw_rate_rad_s += yaw_accel_rad_s2 * dt
     yaw_rate_rad_s *= exp(-0.18 * dt)
@@ -181,6 +210,9 @@ func step(
         "longitudinal_accel_mps2": longitudinal_accel_mps2,
         "front_load_n": front_load_n,
         "rear_load_n": rear_load_n,
+        "rear_inside_wheel_load_n": rear_inside_wheel_load_n,
+        "rear_outside_wheel_load_n": rear_outside_wheel_load_n,
+        "rear_axle_scrub_moment_nm": rear_axle_scrub_moment_nm,
         "front_lateral_force_n": front_lateral_force_n,
         "rear_lateral_force_n": rear_lateral_force_n,
         "front_longitudinal_force_n": front_longitudinal_force_n,

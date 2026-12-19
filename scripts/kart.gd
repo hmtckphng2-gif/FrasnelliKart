@@ -18,6 +18,9 @@ var rear_slip_angle_rad: float = 0.0
 var longitudinal_accel_mps2: float = 0.0
 var front_load_n: float = 0.0
 var rear_load_n: float = 0.0
+var rear_inside_wheel_load_n: float = 0.0
+var rear_outside_wheel_load_n: float = 0.0
+var rear_axle_scrub_moment_nm: float = 0.0
 var _dynamics: Variant = null
 var is_drifting: bool = false
 var is_off_track: bool = false
@@ -231,6 +234,9 @@ func _physics_process(delta: float) -> void:
 	longitudinal_accel_mps2 = float(state["longitudinal_accel_mps2"])
 	front_load_n = float(state["front_load_n"])
 	rear_load_n = float(state["rear_load_n"])
+	rear_inside_wheel_load_n = float(state["rear_inside_wheel_load_n"])
+	rear_outside_wheel_load_n = float(state["rear_outside_wheel_load_n"])
+	rear_axle_scrub_moment_nm = float(state["rear_axle_scrub_moment_nm"])
 
 	if global_position.y < 0.0:
 		global_position.y = 0.0
@@ -265,6 +271,9 @@ func get_telemetry() -> Dictionary:
 		"rear_slip_angle_rad": rear_slip_angle_rad,
 		"front_load_n": front_load_n,
 		"rear_load_n": rear_load_n,
+		"rear_inside_wheel_load_n": rear_inside_wheel_load_n,
+		"rear_outside_wheel_load_n": rear_outside_wheel_load_n,
+		"rear_axle_scrub_moment_nm": rear_axle_scrub_moment_nm,
 		"yaw_rate_rad_s": _dynamics.yaw_rate_rad_s if _dynamics != null else 0.0,
 		"is_drifting": is_drifting,
 		"is_off_track": is_off_track

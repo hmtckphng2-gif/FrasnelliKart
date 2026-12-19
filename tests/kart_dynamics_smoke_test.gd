@@ -9,6 +9,7 @@ func _initialize() -> void:
     _test_steering_response()
     _test_combined_tyre_grip()
     _test_longitudinal_load_transfer()
+    _test_solid_rear_axle_unloading()
     print("Kart dynamics smoke tests passed.")
     quit(0)
 
@@ -80,3 +81,18 @@ func _test_longitudinal_load_transfer() -> void:
         state = braking.step(1.0 / 120.0, local_velocity, -1.0, 0.0, false, false)
         local_velocity = state["local_velocity"]
     assert(float(state["front_load_n"]) > 160.0 * 9.81 * 0.42, "Braking should transfer load forward.")
+
+
+func _test_solid_rear_axle_unloading() -> void:
+    var dynamics: Variant = KartDynamicsScript.new()
+    var local_velocity: Vector3 = Vector3(0.0, 0.0, -10.0)
+    var state: Dictionary = {}
+    for _i in range(180):
+        state = dynamics.step(1.0 / 120.0, local_velocity, 0.0, 0.45, false, false)
+        local_velocity = state["local_velocity"]
+    var inside_load: float = float(state["rear_inside_wheel_load_n"])
+    var outside_load: float = float(state["rear_outside_wheel_load_n"])
+    var rear_axle_load: float = float(state["rear_load_n"])
+    assert(outside_load > inside_load, "Cornering should unload the inside rear tyre.")
+    assert(absf((inside_load + outside_load) - rear_axle_load) < 0.5, "Rear wheel loads should sum to rear axle load.")
+    assert(state.has("rear_axle_scrub_moment_nm"), "Locked axle scrub moment should be available for telemetry.")
