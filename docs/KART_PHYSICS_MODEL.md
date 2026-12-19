@@ -1,0 +1,37 @@
+# Kart dynamics v1 — FrasnelliKart
+
+This change replaces the previous direct speed/turn-rate arcade controller with a small planar dynamic model while preserving the existing `CharacterBody3D`, scene tree, keyboard bindings, camera, track and visual kart builder.
+
+## Model included
+
+- Signed longitudinal speed with a power-limited engine force (6.2 kW starting point, corresponding approximately to the supplied 8.4 PS label).
+- Rolling resistance and quadratic aerodynamic drag.
+- Separate front/rear lateral tyre forces from slip angles, limited by axle normal load and a friction coefficient.
+- Yaw moment and yaw inertia, plus the body-frame `-u*r` lateral coupling term.
+- A simple static front/rear load split and an optional rear-grip-reduction debug input on Space.
+- Existing off-track speed and grip behaviour retained as tunable limits.
+- Slip angle and lateral-acceleration state exposed on the kart node for future telemetry.
+
+## Explicit assumptions — calibrate before calling it a training-accurate model
+
+The repository does not yet contain measured kart+driver mass, wheelbase/CG measurements, tyre data, engine torque curve, gear ratio, brake data or measured friction. Therefore `160 kg`, `1.04 m` wheelbase, `42/58` static axle load, tyre cornering stiffness, friction coefficients, yaw inertia, drag area and brake force are **initial tuning assumptions**, not verified Birel ART N-35 XR ST specifications.
+
+This is a planar single-track approximation. It does not yet model per-wheel contact patches, the solid rear axle's detailed inside/outside tyre scrub, load transfer, tyre temperature/wear, bumps, chassis flex, engine RPM/gear ratio or calibrated force feedback. The Space key is a debug rear-grip reduction, not a physical kart handbrake; leave it unused for normal training.
+
+## Smoke test
+
+With Godot installed, run from the project root:
+
+```bash
+godot --headless --path . --script res://tests/kart_dynamics_smoke_test.gd
+```
+
+The test covers acceleration, coasting, braking and steering response. It is not a substitute for on-track calibration or a full project launch.
+
+## First calibration data needed
+
+1. Kart mass and driver mass (weighed together).
+2. Wheelbase, front/rear track width and approximate CG position.
+3. Measured speed vs RPM / gearing (if RPM can be read).
+4. GPS speed trace and lap video for acceleration/braking/turning comparisons.
+5. Tyre compound, pressure and surface condition.

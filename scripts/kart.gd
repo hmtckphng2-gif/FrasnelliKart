@@ -1,5 +1,7 @@
 extends CharacterBody3D
 
+const KartDynamicsScript = preload("res://scripts/kart_dynamics.gd")
+
 # Abstimmung fuer ~8 m Streckenbreite & enge 7,1-m-Haarnadeln (T03 / T15)
 @export var max_speed: float = 25.5          # ~92 km/h
 @export var grass_max_speed: float = 12.5
@@ -10,6 +12,10 @@ extends CharacterBody3D
 @export var drift_turn_bonus: float = 1.20   # progressiveres Drift-Verhalten
 
 var speed_mps: float = 0.0
+var lateral_accel_mps2: float = 0.0
+var front_slip_angle_rad: float = 0.0
+var rear_slip_angle_rad: float = 0.0
+var _dynamics: Variant = null
 var is_drifting: bool = false
 var is_off_track: bool = false
 
@@ -24,6 +30,10 @@ var _steer_visual: float = 0.0
 
 
 func _ready() -> void:
+	_dynamics = KartDynamicsScript.new()
+	_dynamics.max_speed_mps = max_speed
+	_dynamics.grass_max_speed_mps = grass_max_speed
+	_dynamics.reverse_max_mps = reverse_max
 	_build_collision()
 	_build_visual_kart()
 
@@ -45,6 +55,8 @@ func reset_kart() -> void:
 	velocity = Vector3.ZERO
 	speed_mps = 0.0
 	is_drifting = false
+	if _dynamics != null:
+		_dynamics.reset()
 
 
 func _build_collision() -> void:
@@ -175,102 +187,62 @@ func _create_wheel(pos: Vector3, radius: float, width: float, mat_tire: Material
 
 
 func _physics_process(delta: float) -> void:
-	# Tastenabfrage funktioniert direkt auf QWERTZ, QWERTY & Pfeiltasten
-	var throttle: float = 0.0
-	if Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-		throttle += 1.0
-	if Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-		throttle -= 1.0
+    # Preserve the existing keyboard controls while keeping input separate from physics.
+    var throttle: float = 0.0
+    if Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+        throttle += 1.0
+    if Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+        throttle -= 1.0
 
-	var steer: float = 0.0
-	if Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-		steer += 1.0
-	if Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-		steer -= 1.0
+    var steer: float = 0.0
+    if Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+        steer += 1.0
+    if Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+        steer -= 1.0
 
-	var handbrake: bool = Input.is_key_pressed(KEY_SPACE)
+    # Space remains an optional debug aid; normal training should be done without it.
+    var debug_rear_grip_reduction: bool = Input.is_key_pressed(KEY_SPACE)
+    var local_velocity: Vector3 = global_transform.basis.inverse() * velocity
+    var state: Dictionary = _dynamics.step(
+        delta,
+        local_velocity,
+        throttle,
+        steer,
+        debug_rear_grip_reduction,
+        is_off_track
+    )
 
-	var forward: Vector3 = -global_transform.basis.z
-	forward.y = 0.0
-	forward = forward.normalized()
-	var right: Vector3 = global_transform.basis.x
-	right.y = 0.0
-	right = right.normalized()
+    rotation.y += float(state["yaw_rate"]) * minf(delta, 0.05)
+    var updated_local_velocity: Vector3 = state["local_velocity"]
+    var updated_world_velocity: Vector3 = global_transform.basis * updated_local_velocity
+    velocity.x = updated_world_velocity.x
+    velocity.z = updated_world_velocity.z
+    velocity.y = 0.0 if is_on_floor() else velocity.y - 25.0 * delta
+    move_and_slide()
 
-	var horiz: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
-	var fwd_speed: float = horiz.dot(forward)
-	var lat_speed: float = horiz.dot(right)
+    speed_mps = Vector2(velocity.x, velocity.z).length()
+    is_drifting = bool(state["is_drifting"])
+    lateral_accel_mps2 = float(state["lateral_accel_mps2"])
+    front_slip_angle_rad = float(state["front_slip_angle"])
+    rear_slip_angle_rad = float(state["rear_slip_angle"])
 
-	var active_max: float = grass_max_speed if is_off_track else max_speed
+    if global_position.y < 0.0:
+        global_position.y = 0.0
 
-	# Gas / Bremse / Rueckwaertsgang
-	if throttle > 0.0:
-		var drag_mult: float = 0.55 if is_off_track else 1.0
-		fwd_speed += accel_rate * throttle * drag_mult * delta
-	elif throttle < 0.0:
-		if fwd_speed > 0.5:
-			fwd_speed = maxf(0.0, fwd_speed - brake_rate * delta)
-		else:
-			fwd_speed -= accel_rate * 0.55 * delta
-	else:
-		var coast_drag: float = 6.5 if is_off_track else 2.6
-		fwd_speed = move_toward(fwd_speed, 0.0, coast_drag * delta)
+    # Visual steering and wheel rotation remain independent of the physics model.
+    _steer_visual = lerpf(_steer_visual, steer * 0.42, clampf(delta * 12.0, 0.0, 1.0))
+    if _wheel_fl_pivot != null:
+        _wheel_fl_pivot.rotation.y = _steer_visual
+    if _wheel_fr_pivot != null:
+        _wheel_fr_pivot.rotation.y = _steer_visual
 
-	if handbrake and fwd_speed > 6.0:
-		fwd_speed = move_toward(fwd_speed, fwd_speed * 0.85, 5.5 * delta)
+    var longitudinal_speed: float = -updated_local_velocity.z
+    var spin_delta: float = -longitudinal_speed * delta / 0.18
+    for sp in _wheel_spins:
+        sp.rotation.x += spin_delta
 
-	fwd_speed = clampf(fwd_speed, -reverse_max, active_max)
-
-	# Drift-Status fuer enge Haarnadeln
-	is_drifting = (handbrake and absf(steer) > 0.1 and fwd_speed > 7.0) or (absf(lat_speed) > 4.2 and fwd_speed > 10.0)
-
-	# Geschwindigkeitsabhaengige Lenkung
-	var speed_abs: float = absf(fwd_speed)
-	var steer_factor: float = clampf(speed_abs / 4.2, 0.0, 1.0)
-	var high_speed_soften: float = lerpf(1.0, 0.68, clampf((speed_abs - 12.0) / 14.0, 0.0, 1.0))
-	var dir_sign: float = 1.0 if fwd_speed >= -0.05 else -1.0
-	var turn_mult: float = drift_turn_bonus if (handbrake and fwd_speed > 6.0) else 1.0
-	var yaw_delta: float = steer * max_turn_rate * steer_factor * high_speed_soften * turn_mult * dir_sign * delta
-	rotate_y(yaw_delta)
-
-	# Neue Achsen nach Rotation
-	forward = -global_transform.basis.z
-	forward.y = 0.0
-	forward = forward.normalized()
-	right = global_transform.basis.x
-	right.y = 0.0
-	right = right.normalized()
-
-	# Hoher Seitenhalt normal, weiches Rutschen beim Driften
-	var grip: float = 3.4 if (handbrake or is_drifting) else (5.5 if is_off_track else 10.5)
-	lat_speed *= exp(-grip * delta)
-
-	var new_horiz: Vector3 = forward * fwd_speed + right * lat_speed
-	velocity.x = new_horiz.x
-	velocity.z = new_horiz.z
-	velocity.y = 0.0 if is_on_floor() else velocity.y - 25.0 * delta
-
-	move_and_slide()
-
-	# Nach Wandkontakt Geschwindigkeit aktualisieren, damit es nicht haengt
-	speed_mps = Vector2(velocity.x, velocity.z).length()
-
-	# Bodenhoehe stabil halten
-	if global_position.y < 0.0:
-		global_position.y = 0.0
-
-	# Visuelle Animation (Lenkraeder, Reifenrollen, leichtes Lehnen des Fahrers)
-	_steer_visual = lerpf(_steer_visual, steer * 0.42, clampf(delta * 12.0, 0.0, 1.0))
-	if _wheel_fl_pivot != null:
-		_wheel_fl_pivot.rotation.y = _steer_visual
-	if _wheel_fr_pivot != null:
-		_wheel_fr_pivot.rotation.y = _steer_visual
-
-	var spin_delta: float = -fwd_speed * delta / 0.18
-	for sp in _wheel_spins:
-		sp.rotation.x += spin_delta
-
-	if _helmet_node != null:
-		_helmet_node.rotation.z = lerpf(_helmet_node.rotation.z, steer * 0.22, clampf(delta * 8.0, 0.0, 1.0))
-	if _body_visual != null:
-		_body_visual.rotation.z = lerpf(_body_visual.rotation.z, steer * 0.04 * steer_factor, clampf(delta * 10.0, 0.0, 1.0))
+    var steer_factor: float = clampf(speed_mps / 4.2, 0.0, 1.0)
+    if _helmet_node != null:
+        _helmet_node.rotation.z = lerpf(_helmet_node.rotation.z, steer * 0.22, clampf(delta * 8.0, 0.0, 1.0))
+    if _body_visual != null:
+        _body_visual.rotation.z = lerpf(_body_visual.rotation.z, steer * 0.04 * steer_factor, clampf(delta * 10.0, 0.0, 1.0))

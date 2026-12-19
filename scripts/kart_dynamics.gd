@@ -1,0 +1,144 @@
+extends RefCounted
+
+# First-pass planar kart dynamics. Parameters are explicit tuning assumptions,
+# not verified factory specifications for the Birel ART N-35 XR ST.
+
+var mass_kg: float = 160.0
+var engine_power_w: float = 6200.0 # 8.4 PS ~= 6.18 kW; rounded starting value
+var max_drive_force_n: float = 650.0
+var max_brake_force_n: float = 1050.0
+var max_speed_mps: float = 25.5
+var grass_max_speed_mps: float = 12.5
+var wheelbase_m: float = 1.04
+var cg_to_front_m: float = 0.46
+var cg_to_rear_m: float = 0.58
+var front_weight_fraction: float = 0.42
+var front_cornering_stiffness_n_rad: float = 8500.0
+var rear_cornering_stiffness_n_rad: float = 10500.0
+var asphalt_mu: float = 1.15
+var grass_mu: float = 0.62
+var max_steer_angle_rad: float = 0.38
+var yaw_inertia_kgm2: float = 32.0
+var rolling_resistance: float = 0.018
+var drag_area_m2: float = 0.72
+var air_density_kg_m3: float = 1.225
+var reverse_max_mps: float = 6.5
+var reverse_power_fraction: float = 0.35
+
+var yaw_rate_rad_s: float = 0.0
+var front_slip_angle_rad: float = 0.0
+var rear_slip_angle_rad: float = 0.0
+var lateral_accel_mps2: float = 0.0
+
+
+func reset() -> void:
+    yaw_rate_rad_s = 0.0
+    front_slip_angle_rad = 0.0
+    rear_slip_angle_rad = 0.0
+    lateral_accel_mps2 = 0.0
+
+
+# local_velocity uses Godot local axes: +X is right and -Z is forward.
+# throttle_input is signed: +1 accelerator, -1 brake/reverse.
+func step(
+    delta: float,
+    local_velocity: Vector3,
+    throttle_input: float,
+    steer_input: float,
+    debug_rear_grip_reduction: bool,
+    off_track: bool
+) -> Dictionary:
+    if delta <= 0.0:
+        return {
+            "local_velocity": local_velocity,
+            "yaw_rate": yaw_rate_rad_s,
+            "is_drifting": false,
+            "speed_mps": Vector2(local_velocity.x, local_velocity.z).length(),
+            "lateral_accel_mps2": lateral_accel_mps2,
+            "front_slip_angle": front_slip_angle_rad,
+            "rear_slip_angle": rear_slip_angle_rad
+        }
+
+    var dt: float = minf(delta, 0.05)
+    var longitudinal_speed: float = -local_velocity.z
+    var lateral_speed_right: float = local_velocity.x
+    var lateral_speed_left: float = -lateral_speed_right
+    var speed_abs: float = absf(longitudinal_speed)
+    var travel_sign: float = 1.0 if longitudinal_speed >= 0.0 else -1.0
+    var throttle: float = clampf(throttle_input, -1.0, 1.0)
+    var steer: float = clampf(steer_input, -1.0, 1.0)
+    var mu: float = grass_mu if off_track else asphalt_mu
+
+    # GX390 output is power-limited at speed and force-limited at low speed.
+    var drive_force_n: float = 0.0
+    var brake_force_n: float = 0.0
+    var reverse_request: float = 0.0
+    if throttle > 0.0:
+        if longitudinal_speed < -0.5:
+            brake_force_n = throttle * max_brake_force_n
+        else:
+            var power_scale: float = 0.62 if off_track else 1.0
+            drive_force_n = minf(max_drive_force_n, engine_power_w * power_scale / maxf(speed_abs, 2.5)) * throttle
+    elif throttle < 0.0:
+        if longitudinal_speed > 0.5:
+            brake_force_n = -throttle * max_brake_force_n
+        else:
+            reverse_request = -throttle
+            drive_force_n = -minf(max_drive_force_n * reverse_power_fraction, engine_power_w * reverse_power_fraction / maxf(speed_abs, 2.5)) * reverse_request
+
+    # Rolling resistance and aerodynamic drag oppose motion, not steering.
+    var aero_drag_n: float = 0.5 * air_density_kg_m3 * drag_area_m2 * longitudinal_speed * absf(longitudinal_speed)
+    var rolling_n: float = rolling_resistance * mass_kg * 9.81 * travel_sign if speed_abs > 0.15 else 0.0
+    var brake_direction: float = travel_sign
+    var longitudinal_accel: float = (drive_force_n - brake_direction * brake_force_n - aero_drag_n - rolling_n) / mass_kg
+    longitudinal_speed += longitudinal_accel * dt
+
+    # Front and rear axle normal loads: static split for this first pass.
+    # Dynamic load transfer and per-wheel tyre temperatures are future work.
+    var front_load_n: float = mass_kg * 9.81 * front_weight_fraction
+    var rear_load_n: float = mass_kg * 9.81 * (1.0 - front_weight_fraction)
+    var steer_angle: float = steer * max_steer_angle_rad
+    if longitudinal_speed < -0.5:
+        steer_angle = -steer_angle
+    var denominator: float = maxf(absf(longitudinal_speed), 1.0)
+
+    # Standard single-track slip-angle equations, converted to Godot's +X-right axes.
+    front_slip_angle_rad = steer_angle - atan2(lateral_speed_left + yaw_rate_rad_s * cg_to_front_m, denominator) * travel_sign
+    rear_slip_angle_rad = -atan2(lateral_speed_left - yaw_rate_rad_s * cg_to_rear_m, denominator) * travel_sign
+
+    var front_force_left_n: float = front_cornering_stiffness_n_rad * front_slip_angle_rad
+    var rear_force_left_n: float = rear_cornering_stiffness_n_rad * rear_slip_angle_rad
+    var rear_mu: float = mu * (0.62 if debug_rear_grip_reduction else 1.0)
+    front_force_left_n = clampf(front_force_left_n, -mu * front_load_n, mu * front_load_n)
+    rear_force_left_n = clampf(rear_force_left_n, -rear_mu * rear_load_n, rear_mu * rear_load_n)
+
+    lateral_accel_mps2 = (front_force_left_n + rear_force_left_n) / mass_kg
+    # Body-frame lateral dynamics include the yaw/longitudinal coupling term.
+    lateral_speed_left += (lateral_accel_mps2 - longitudinal_speed * yaw_rate_rad_s) * dt
+
+    # Yaw moment from the front and rear axle lateral forces.
+    var yaw_moment_nm: float = cg_to_front_m * front_force_left_n - cg_to_rear_m * rear_force_left_n
+    var yaw_accel_rad_s2: float = yaw_moment_nm / maxf(yaw_inertia_kgm2, 1.0)
+    yaw_rate_rad_s += yaw_accel_rad_s2 * dt
+    yaw_rate_rad_s *= exp(-0.18 * dt)
+    yaw_rate_rad_s = clampf(yaw_rate_rad_s, -4.5, 4.5)
+
+    # Soft speed limits preserve the existing track/off-track behaviour.
+    var speed_limit: float = grass_max_speed_mps if off_track else max_speed_mps
+    longitudinal_speed = clampf(longitudinal_speed, -reverse_max_mps, speed_limit)
+    if absf(longitudinal_speed) < 0.12 and absf(throttle) < 0.01:
+        longitudinal_speed = 0.0
+        lateral_speed_left *= exp(-2.0 * dt)
+        yaw_rate_rad_s *= exp(-1.5 * dt)
+
+    var speed_mps: float = Vector2(longitudinal_speed, lateral_speed_left).length()
+    var is_drifting: bool = absf(rear_slip_angle_rad) > 0.16 or absf(lateral_speed_left) > 2.0
+    return {
+        "local_velocity": Vector3(-lateral_speed_left, 0.0, -longitudinal_speed),
+        "yaw_rate": yaw_rate_rad_s,
+        "is_drifting": is_drifting,
+        "speed_mps": speed_mps,
+        "lateral_accel_mps2": lateral_accel_mps2,
+        "front_slip_angle": front_slip_angle_rad,
+        "rear_slip_angle": rear_slip_angle_rad
+    }
