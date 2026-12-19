@@ -152,7 +152,7 @@ func _build_hud() -> void:
 	_lbl_speed = _make_label("0 km/h", 30, Color.WHITE)
 	_lbl_sector = _make_label("Sektor: --", 16, Color(0.80, 0.84, 0.90))
 	_lbl_speed_racer = _make_label("", 14, Color(0.2, 0.85, 0.3))
-	var lbl_ctrl: Label = _make_label("WASD / Pfeile: Fahren  |  Leertaste: Drift  |  C: Kamera  |  R: Start", 13, Color(0.80, 0.84, 0.90))
+	var lbl_ctrl: Label = _make_label("WASD / Pfeile: Fahren  |  Leertaste: Grip-Test  |  C: Kamera  |  R: Start", 13, Color(0.80, 0.84, 0.90))
 	vb2.add_child(_lbl_speed)
 	vb2.add_child(_lbl_sector)
 	vb2.add_child(_lbl_speed_racer)

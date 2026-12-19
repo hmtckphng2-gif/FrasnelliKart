@@ -5,11 +5,11 @@ const KartDynamicsScript = preload("res://scripts/kart_dynamics.gd")
 # Abstimmung fuer ~8 m Streckenbreite & enge 7,1-m-Haarnadeln (T03 / T15)
 @export var max_speed: float = 25.5          # ~92 km/h
 @export var grass_max_speed: float = 12.5
-@export var accel_rate: float = 15.0
-@export var brake_rate: float = 24.0
+@export var accel_rate: float = 15.0 # Legacy compatibility; new dynamics use engine power.
+@export var brake_rate: float = 24.0 # Legacy compatibility; new dynamics use brake force.
 @export var reverse_max: float = 6.5
-@export var max_turn_rate: float = 2.6       # rad/s (fuer Haarnadeln T03/T15)
-@export var drift_turn_bonus: float = 1.20   # progressiveres Drift-Verhalten
+@export var max_turn_rate: float = 2.6       # Legacy compatibility; yaw now comes from tyre forces.
+@export var drift_turn_bonus: float = 1.20   # Legacy compatibility; no artificial steering bonus.
 
 var speed_mps: float = 0.0
 var lateral_accel_mps2: float = 0.0
