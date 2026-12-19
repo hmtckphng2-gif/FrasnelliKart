@@ -50,33 +50,33 @@ func _test_steering_response() -> void:
 
 
 func _test_combined_tyre_grip() -> void:
-	var dynamics: Variant = KartDynamicsScript.new()
-	var local_velocity: Vector3 = Vector3(0.0, 0.0, -12.0)
-	var state: Dictionary = {}
-	for _i in range(120):
-		state = dynamics.step(1.0 / 120.0, local_velocity, 1.0, 0.8, false, false)
-		local_velocity = state["local_velocity"]
-	var front_force: Vector2 = Vector2(float(state["front_longitudinal_force_n"]), float(state["front_lateral_force_n"]))
-	var rear_force: Vector2 = Vector2(float(state["rear_longitudinal_force_n"]), float(state["rear_lateral_force_n"]))
-	var front_limit: float = 1.15 * float(state["front_load_n"])
-	var rear_limit: float = 1.15 * float(state["rear_load_n"])
-	assert(front_force.length() <= front_limit + 0.1, "Front axle must remain inside its friction circle.")
-	assert(rear_force.length() <= rear_limit + 0.1, "Rear axle must remain inside its friction circle.")
+    var dynamics: Variant = KartDynamicsScript.new()
+    var local_velocity: Vector3 = Vector3(0.0, 0.0, -12.0)
+    var state: Dictionary = {}
+    for _i in range(120):
+        state = dynamics.step(1.0 / 120.0, local_velocity, 1.0, 0.8, false, false)
+        local_velocity = state["local_velocity"]
+    var front_force: Vector2 = Vector2(float(state["front_longitudinal_force_n"]), float(state["front_lateral_force_n"]))
+    var rear_force: Vector2 = Vector2(float(state["rear_longitudinal_force_n"]), float(state["rear_lateral_force_n"]))
+    var front_limit: float = 1.15 * float(state["front_load_n"])
+    var rear_limit: float = 1.15 * float(state["rear_load_n"])
+    assert(front_force.length() <= front_limit + 0.1, "Front axle must remain inside its friction circle.")
+    assert(rear_force.length() <= rear_limit + 0.1, "Rear axle must remain inside its friction circle.")
 
 
 func _test_longitudinal_load_transfer() -> void:
-	var accelerating: Variant = KartDynamicsScript.new()
-	var local_velocity: Vector3 = Vector3.ZERO
-	var state: Dictionary = {}
-	for _i in range(120):
-		state = accelerating.step(1.0 / 120.0, local_velocity, 1.0, 0.0, false, false)
-		local_velocity = state["local_velocity"]
-	var front_load_accel: float = float(state["front_load_n"])
-	assert(front_load_accel < 160.0 * 9.81 * 0.42, "Acceleration should transfer load rearward.")
+    var accelerating: Variant = KartDynamicsScript.new()
+    var local_velocity: Vector3 = Vector3.ZERO
+    var state: Dictionary = {}
+    for _i in range(120):
+        state = accelerating.step(1.0 / 120.0, local_velocity, 1.0, 0.0, false, false)
+        local_velocity = state["local_velocity"]
+    var front_load_accel: float = float(state["front_load_n"])
+    assert(front_load_accel < 160.0 * 9.81 * 0.42, "Acceleration should transfer load rearward.")
 
-	var braking: Variant = KartDynamicsScript.new()
-	local_velocity = Vector3(0.0, 0.0, -10.0)
-	for _i in range(12):
-		state = braking.step(1.0 / 120.0, local_velocity, -1.0, 0.0, false, false)
-		local_velocity = state["local_velocity"]
-	assert(float(state["front_load_n"]) > 160.0 * 9.81 * 0.42, "Braking should transfer load forward.")
+    var braking: Variant = KartDynamicsScript.new()
+    local_velocity = Vector3(0.0, 0.0, -10.0)
+    for _i in range(12):
+        state = braking.step(1.0 / 120.0, local_velocity, -1.0, 0.0, false, false)
+        local_velocity = state["local_velocity"]
+    assert(float(state["front_load_n"]) > 160.0 * 9.81 * 0.42, "Braking should transfer load forward.")
