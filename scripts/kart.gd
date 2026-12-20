@@ -24,6 +24,8 @@ var rear_axle_scrub_moment_nm: float = 0.0
 var engine_rpm: float = 1400.0
 var engine_torque_nm: float = 0.0
 var clutch_engagement: float = 0.0
+var throttle_input: float = 0.0
+var steer_input: float = 0.0
 var _dynamics: Variant = null
 var is_drifting: bool = false
 var is_off_track: bool = false
@@ -210,6 +212,8 @@ func _physics_process(delta: float) -> void:
 		steer -= 1.0
 
 	# Space remains an optional debug aid; normal training should be done without it.
+	throttle_input = throttle
+	steer_input = steer
 	var debug_rear_grip_reduction: bool = Input.is_key_pressed(KEY_SPACE)
 	var local_velocity: Vector3 = global_transform.basis.inverse() * velocity
 	var state: Dictionary = _dynamics.step(
@@ -283,6 +287,8 @@ func get_telemetry() -> Dictionary:
 		"engine_rpm": engine_rpm,
 		"engine_torque_nm": engine_torque_nm,
 		"clutch_engagement": clutch_engagement,
+		"throttle": throttle_input,
+		"steering": steer_input,
 		"yaw_rate_rad_s": _dynamics.yaw_rate_rad_s if _dynamics != null else 0.0,
 		"is_drifting": is_drifting,
 		"is_off_track": is_off_track

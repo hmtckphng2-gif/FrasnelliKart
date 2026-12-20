@@ -28,6 +28,11 @@ var _lap_time: float = 0.0
 var _best_lap: float = -1.0
 var _last_lap: float = -1.0
 var _lap_started: bool = false
+var _telemetry_file: FileAccess = null
+var _telemetry_accumulator: float = 0.0
+var _telemetry_sample_interval: float = 0.1
+var _telemetry_sample_count: int = 0
+var _telemetry_elapsed_s: float = 0.0
 var _r_was_pressed: bool = false
 var _c_was_pressed: bool = false
 
@@ -46,6 +51,7 @@ func _ready() -> void:
 
 	_setup_engine_audio()
 	_build_hud()
+	_open_telemetry_log()
 	if _minimap != null:
 		_minimap.call("setup", pts)
 	_snap_camera()
@@ -204,6 +210,7 @@ func _process(delta: float) -> void:
 
 	_update_camera(delta)
 	_update_lap_and_hud(delta)
+	_record_telemetry(delta)
 
 
 func _desired_cam_pose() -> Dictionary:
@@ -406,3 +413,57 @@ func _update_lap_and_hud(delta: float) -> void:
 
 	if _minimap != null:
 		_minimap.call("update_kart", _kart.global_position)
+
+
+func _open_telemetry_log() -> void:
+	var path: String = "user://telemetry_latest.csv"
+	_telemetry_file = FileAccess.open(path, FileAccess.WRITE)
+	if _telemetry_file == null:
+		push_warning("Telemetry CSV could not be opened: %s" % error_string(FileAccess.get_open_error()))
+		return
+	_telemetry_file.store_line("elapsed_s,lap,lap_time_s,track_s_m,speed_kph,throttle,steering,longitudinal_accel_mps2,lateral_accel_mps2,lateral_g,yaw_rate_rad_s,engine_rpm,engine_torque_nm,clutch_engagement,front_slip_rad,rear_slip_rad,off_track")
+	_telemetry_file.flush()
+
+
+func _record_telemetry(delta: float) -> void:
+	if _telemetry_file == null:
+		return
+	_telemetry_elapsed_s += delta
+	_telemetry_accumulator += delta
+	if _telemetry_accumulator < _telemetry_sample_interval:
+		return
+	_telemetry_accumulator = fmod(_telemetry_accumulator, _telemetry_sample_interval)
+	var data: Dictionary = _kart.call("get_telemetry")
+	var cum_dist: Array[float] = _track.get("cum_dist")
+	var track_s: float = float(cum_dist[_closest_idx]) if cum_dist.size() > _closest_idx else 0.0
+	var elapsed: float = _telemetry_elapsed_s
+	var fields: PackedStringArray = PackedStringArray([
+		"%.3f" % elapsed,
+		str(_lap_num),
+		"%.3f" % _lap_time,
+		"%.2f" % track_s,
+		"%.2f" % float(data.get("speed_kph", 0.0)),
+		"%.3f" % float(data.get("throttle", 0.0)),
+		"%.3f" % float(data.get("steering", 0.0)),
+		"%.3f" % float(data.get("longitudinal_accel_mps2", 0.0)),
+		"%.3f" % float(data.get("lateral_accel_mps2", 0.0)),
+		"%.3f" % float(data.get("lateral_g", 0.0)),
+		"%.3f" % float(data.get("yaw_rate_rad_s", 0.0)),
+		"%.1f" % float(data.get("engine_rpm", 0.0)),
+		"%.2f" % float(data.get("engine_torque_nm", 0.0)),
+		"%.3f" % float(data.get("clutch_engagement", 0.0)),
+		"%.4f" % float(data.get("front_slip_angle_rad", 0.0)),
+		"%.4f" % float(data.get("rear_slip_angle_rad", 0.0)),
+		"1" if bool(data.get("is_off_track", false)) else "0"
+	])
+	_telemetry_file.store_line(",".join(fields))
+	_telemetry_sample_count += 1
+	if _telemetry_sample_count % 10 == 0:
+		_telemetry_file.flush()
+
+
+func _exit_tree() -> void:
+	if _telemetry_file != null:
+		_telemetry_file.flush()
+		_telemetry_file.close()
+		_telemetry_file = null
