@@ -376,7 +376,7 @@ func _build_ground_and_floor_collider() -> void:
 		max_x = maxf(max_x, p.x)
 		min_z = minf(min_z, p.z)
 		max_z = maxf(max_z, p.z)
-	var ground_y: float = min_elevation_y - 4.0 if has_elevation else 0.0
+	var ground_y: float = 0.0
 	center = Vector3((min_x + max_x) * 0.5, ground_y, (min_z + max_z) * 0.5)
 	var span := maxf(max_x - min_x, max_z - min_z) + 500.0
 
@@ -467,10 +467,10 @@ func _build_terrain_mesh() -> void:
 	terrain_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(terrain_instance)
 	var terrain_body := StaticBody3D.new()
-	terain_body.name = "LiDAR_Terrain_Collider"
+	terrain_body.name = "LiDAR_Terrain_Collider"
 	var terrain_collision := CollisionShape3D.new()
-	terain_collision.shape = terrain_mesh.create_trimesh_shape()
-	terain_body.add_child(terrain_collision)
+	terrain_collision.shape = terrain_mesh.create_trimesh_shape()
+	terrain_body.add_child(terrain_collision)
 	add_child(terrain_body)
 
 
