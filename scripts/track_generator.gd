@@ -302,8 +302,9 @@ func _build_ground_and_floor_collider() -> void:
 	ground_mesh.size = Vector2(span, span)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = _grass_tex
-	mat.uv1_scale = Vector3(span / 14.0, span / 14.0, 1.0)
-	mat.roughness = 0.96
+	mat.albedo_color = Color(0.88, 0.94, 0.84)
+	mat.uv1_scale = Vector3(span / 10.0, span / 10.0, 1.0)
+	mat.roughness = 1.0
 	var ground := MeshInstance3D.new()
 	ground.name = "Ground"
 	ground.mesh = ground_mesh
@@ -352,7 +353,10 @@ func _build_road_mesh() -> void:
 
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = _asphalt_tex
-	mat.roughness = 0.88
+	mat.albedo_color = Color(0.86, 0.88, 0.90)
+	mat.uv1_scale = Vector3(1.0, 1.0, 1.0)
+	mat.roughness = 0.94
+	mat.metallic = 0.0
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var road := MeshInstance3D.new()

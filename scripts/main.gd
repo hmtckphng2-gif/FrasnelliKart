@@ -83,15 +83,30 @@ func _setup_sky_environment() -> void:
 	var env: Environment = Environment.new()
 	var sky: Sky = Sky.new()
 	var sky_mat: ProceduralSkyMaterial = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.15, 0.35, 0.62)
-	sky_mat.sky_horizon_color = Color(0.88, 0.65, 0.41)
-	sky_mat.ground_bottom_color = Color(0.18, 0.25, 0.12)
-	sky_mat.ground_horizon_color = Color(0.68, 0.58, 0.48)
+	# Neutral daylight: more like an outdoor kart circuit than the previous orange sunset.
+	sky_mat.sky_top_color = Color(0.19, 0.39, 0.66)
+	sky_mat.sky_horizon_color = Color(0.62, 0.72, 0.79)
+	sky_mat.ground_bottom_color = Color(0.16, 0.20, 0.14)
+	sky_mat.ground_horizon_color = Color(0.48, 0.53, 0.48)
+	sky_mat.sun_angle_max = 18.0
+	sky_mat.sun_curve = 0.12
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.65
+	env.ambient_light_energy = 0.82
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 1.0
+	env.tonemap_white = 5.0
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.62, 0.70, 0.75)
+	env.fog_light_energy = 0.72
+	env.fog_density = 0.00032
+	env.fog_sky_affect = 0.12
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.0
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.08
 	_world_env.environment = env
 
 
