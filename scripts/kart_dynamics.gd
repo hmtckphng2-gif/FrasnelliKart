@@ -84,7 +84,8 @@ func step(
     throttle_input: float,
     steer_input: float,
     debug_rear_grip_reduction: bool,
-    off_track: bool
+    off_track: bool,
+    grade_accel_mps2: float = 0.0
 ) -> Dictionary:
     if delta <= 0.0:
         return {
@@ -109,6 +110,9 @@ func step(
     var throttle: float = clampf(throttle_input, -1.0, 1.0)
     var steer: float = clampf(steer_input, -1.0, 1.0)
     var mu: float = grass_mu if off_track else asphalt_mu
+    var grade_accel: float = clampf(grade_accel_mps2, -3.5, 3.5)
+    var normal_gravity_mps2: float = sqrt(maxf(9.81 * 9.81 - grade_accel * grade_accel, 0.0))
+    var total_normal_load_n: float = mass_kg * normal_gravity_mps2
 
     # GX390 torque curve and centrifugal clutch drive the rear axle.
     var drive_force_n: float = 0.0
@@ -143,11 +147,11 @@ func step(
 
     # Rolling resistance and aerodynamic drag oppose motion, not steering.
     var aero_drag_n: float = 0.5 * air_density_kg_m3 * drag_area_m2 * longitudinal_speed * absf(longitudinal_speed)
-    var rolling_n: float = rolling_resistance * mass_kg * 9.81 * travel_sign if speed_abs > 0.15 else 0.0
+    var rolling_n: float = rolling_resistance * total_normal_load_n * travel_sign if speed_abs > 0.15 else 0.0
     var brake_direction: float = travel_sign
     # Front and rear axle loads start from the static distribution.
-    var front_load_n: float = mass_kg * 9.81 * front_weight_fraction
-    var rear_load_n: float = mass_kg * 9.81 * (1.0 - front_weight_fraction)
+    var front_load_n: float = total_normal_load_n * front_weight_fraction
+    var rear_load_n: float = total_normal_load_n * (1.0 - front_weight_fraction)
     var steer_angle: float = steer * max_steer_angle_rad
     if longitudinal_speed < -0.5:
         steer_angle = -steer_angle
@@ -166,11 +170,11 @@ func step(
     var front_brake_share: float = 0.35
     var front_long_force_n: float = -travel_sign * brake_force_n * front_brake_share
     var rear_long_force_n: float = drive_force_n - travel_sign * brake_force_n * (1.0 - front_brake_share)
-    var raw_long_force_n: float = front_long_force_n + rear_long_force_n - aero_drag_n - rolling_n
+    var raw_long_force_n: float = front_long_force_n + rear_long_force_n - aero_drag_n - rolling_n + grade_accel * mass_kg
     var raw_long_accel: float = raw_long_force_n / mass_kg
     var load_transfer_n: float = mass_kg * raw_long_accel * cg_height_m / maxf(wheelbase_m, 0.1)
-    front_load_n = clampf(front_load_n - load_transfer_n, mass_kg * 9.81 * 0.15, mass_kg * 9.81 * 0.75)
-    rear_load_n = mass_kg * 9.81 - front_load_n
+    front_load_n = clampf(front_load_n - load_transfer_n, total_normal_load_n * 0.15, total_normal_load_n * 0.75)
+    rear_load_n = total_normal_load_n - front_load_n
 
     # A kart's solid rear axle cannot let the rear wheels rotate independently.
     # Approximate rear lateral load transfer and chassis jacking: the inside
@@ -201,7 +205,7 @@ func step(
     rear_axle_scrub_moment_nm = -signf(yaw_rate_rad_s) * scrub_force_n * rear_track_width_m * 0.5
     rear_axle_scrub_moment_nm *= inside_load_ratio
 
-    var longitudinal_accel: float = (front_long_force_n + rear_long_force_n - aero_drag_n - rolling_n) / mass_kg
+    var longitudinal_accel: float = (front_long_force_n + rear_long_force_n - aero_drag_n - rolling_n) / mass_kg + grade_accel
     longitudinal_speed += longitudinal_accel * dt
     longitudinal_accel_mps2 = longitudinal_accel
     front_lateral_force_n = front_force_left_n
@@ -238,6 +242,7 @@ func step(
         "speed_mps": speed_mps,
         "lateral_accel_mps2": lateral_accel_mps2,
         "longitudinal_accel_mps2": longitudinal_accel_mps2,
+        "grade_accel_mps2": grade_accel,
         "front_load_n": front_load_n,
         "rear_load_n": rear_load_n,
         "rear_inside_wheel_load_n": rear_inside_wheel_load_n,

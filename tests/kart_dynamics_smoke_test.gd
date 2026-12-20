@@ -11,6 +11,7 @@ func _initialize() -> void:
     _test_longitudinal_load_transfer()
     _test_solid_rear_axle_unloading()
     _test_engine_and_clutch()
+    _test_track_grade_acceleration()
     print("Kart dynamics smoke tests passed.")
     quit(0)
 
@@ -112,3 +113,21 @@ func _test_engine_and_clutch() -> void:
     assert(float(state["engine_rpm"]) >= 2700.0, "Full throttle should bring the engine into its governed range.")
     assert(float(state["clutch_engagement"]) > 0.99, "Clutch should engage above its full engagement RPM.")
     assert(float(state["engine_torque_nm"]) > 0.0, "Engine torque should be available to telemetry.")
+
+
+func _test_track_grade_acceleration() -> void:
+    var flat_speed: float = _speed_after_grade(0.0)
+    var uphill_speed: float = _speed_after_grade(-1.2)
+    var downhill_speed: float = _speed_after_grade(1.2)
+    assert(downhill_speed > flat_speed, "Downhill gravity should increase forward speed.")
+    assert(uphill_speed < flat_speed, "Uphill gravity should reduce forward speed.")
+
+
+func _speed_after_grade(grade_accel_mps2: float) -> float:
+    var dynamics: Variant = KartDynamicsScript.new()
+    var local_velocity: Vector3 = Vector3(0.0, 0.0, -8.0)
+    var state: Dictionary = {}
+    for _i in range(60):
+        state = dynamics.step(1.0 / 60.0, local_velocity, 0.0, 0.0, false, false, grade_accel_mps2)
+        local_velocity = state["local_velocity"]
+    return -local_velocity.z

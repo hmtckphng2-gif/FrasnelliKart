@@ -3,8 +3,8 @@ extends CharacterBody3D
 const KartDynamicsScript = preload("res://scripts/kart_dynamics.gd")
 
 # Abstimmung fuer ~8 m Streckenbreite & enge 7,1-m-Haarnadeln (T03 / T15)
-@export var max_speed: float = 25.5          # ~92 km/h
-@export var grass_max_speed: float = 12.5
+@export var max_speed: float = 31.5          # Requested limiter: ~113 km/h
+@export var grass_max_speed: float = 13.5
 @export var accel_rate: float = 15.0 # Legacy compatibility; new dynamics use engine power.
 @export var brake_rate: float = 24.0 # Legacy compatibility; new dynamics use brake force.
 @export var reverse_max: float = 6.5
@@ -37,10 +37,14 @@ var _body_visual: Node3D
 var _helmet_node: Node3D
 var _spawn_pos: Vector3 = Vector3.ZERO
 var _spawn_yaw: float = 0.0
+var _heading_yaw: float = 0.0
+var min_world_y: float = -10.0
 var _steer_visual: float = 0.0
 
 
 func _ready() -> void:
+	floor_snap_length = 0.55
+	floor_max_angle = deg_to_rad(48.0)
 	_dynamics = KartDynamicsScript.new()
 	_dynamics.max_speed_mps = max_speed
 	_dynamics.grass_max_speed_mps = grass_max_speed
@@ -62,7 +66,9 @@ func set_spawn(pos: Vector3, forward_dir: Vector3) -> void:
 
 func reset_kart() -> void:
 	global_position = _spawn_pos
+	_heading_yaw = _spawn_yaw
 	rotation = Vector3(0.0, _spawn_yaw, 0.0)
+	_align_to_surface(Vector3.UP)
 	velocity = Vector3.ZERO
 	speed_mps = 0.0
 	is_drifting = false
@@ -215,6 +221,11 @@ func _physics_process(delta: float) -> void:
 	throttle_input = throttle
 	steer_input = steer
 	var debug_rear_grip_reduction: bool = Input.is_key_pressed(KEY_SPACE)
+	var surface_normal: Vector3 = get_floor_normal() if is_on_floor() else Vector3.UP
+	var forward_on_surface: Vector3 = -global_transform.basis.z
+	if is_on_floor():
+		forward_on_surface = (forward_on_surface - surface_normal * forward_on_surface.dot(surface_normal)).normalized()
+	var grade_accel_mps2: float = Vector3.DOWN.dot(forward_on_surface) * 9.81 if is_on_floor() else 0.0
 	var local_velocity: Vector3 = global_transform.basis.inverse() * velocity
 	var state: Dictionary = _dynamics.step(
 		delta,
@@ -222,18 +233,22 @@ func _physics_process(delta: float) -> void:
 		throttle,
 		steer,
 		debug_rear_grip_reduction,
-		is_off_track
+		is_off_track,
+		grade_accel_mps2
 	)
 
-	rotation.y += float(state["yaw_rate"]) * minf(delta, 0.05)
+	_heading_yaw = wrapf(_heading_yaw + float(state["yaw_rate"]) * minf(delta, 0.05), -PI, PI)
+	_align_to_surface(surface_normal)
 	var updated_local_velocity: Vector3 = state["local_velocity"]
 	var updated_world_velocity: Vector3 = global_transform.basis * updated_local_velocity
-	velocity.x = updated_world_velocity.x
-	velocity.z = updated_world_velocity.z
-	velocity.y = 0.0 if is_on_floor() else velocity.y - 25.0 * delta
+	velocity = updated_world_velocity
+	if not is_on_floor():
+		velocity += Vector3.DOWN * 25.0 * delta
 	move_and_slide()
+	if is_on_floor():
+		_align_to_surface(get_floor_normal())
 
-	speed_mps = Vector2(velocity.x, velocity.z).length()
+	speed_mps = float(state["speed_mps"])
 	is_drifting = bool(state["is_drifting"])
 	lateral_accel_mps2 = float(state["lateral_accel_mps2"])
 	front_slip_angle_rad = float(state["front_slip_angle"])
@@ -248,8 +263,9 @@ func _physics_process(delta: float) -> void:
 	engine_torque_nm = float(state["engine_torque_nm"])
 	clutch_engagement = float(state["clutch_engagement"])
 
-	if global_position.y < 0.0:
-		global_position.y = 0.0
+	if global_position.y < min_world_y:
+		global_position.y = min_world_y
+		velocity.y = 0.0
 
 	# Visual steering and wheel rotation remain independent of the physics model.
 	_steer_visual = lerpf(_steer_visual, steer * 0.42, clampf(delta * 12.0, 0.0, 1.0))
@@ -268,6 +284,26 @@ func _physics_process(delta: float) -> void:
 		_helmet_node.rotation.z = lerpf(_helmet_node.rotation.z, steer * 0.22, clampf(delta * 8.0, 0.0, 1.0))
 	if _body_visual != null:
 		_body_visual.rotation.z = lerpf(_body_visual.rotation.z, steer * 0.04 * steer_factor, clampf(delta * 10.0, 0.0, 1.0))
+
+
+func _align_to_surface(surface_normal: Vector3) -> void:
+	var up: Vector3 = surface_normal.normalized()
+	if up.length_squared() < 0.5:
+		up = Vector3.UP
+	var flat_forward := Vector3(-sin(_heading_yaw), 0.0, -cos(_heading_yaw))
+	var forward := flat_forward - up * flat_forward.dot(up)
+	if forward.length_squared() < 0.0001:
+		forward = -global_transform.basis.z - up * (-global_transform.basis.z).dot(up)
+	if forward.length_squared() < 0.0001:
+		forward = Vector3.FORWARD
+	forward = forward.normalized()
+	var right := forward.cross(up).normalized()
+	if right.length_squared() < 0.0001:
+		right = Vector3.RIGHT
+	up = right.cross(forward).normalized()
+	var xf := global_transform
+	xf.basis = Basis(right, up, -forward).orthonormalized()
+	global_transform = xf
 
 
 func get_telemetry() -> Dictionary:

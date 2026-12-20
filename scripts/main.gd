@@ -43,6 +43,7 @@ func _ready() -> void:
 
 	var pts: Array[Vector3] = _track.get("points")
 	var tans: Array[Vector3] = _track.get("tangents")
+	_kart.set("min_world_y", float(_track.get("min_elevation_y")) - 10.0)
 	if pts.size() > 0:
 		var start_pos: Vector3 = pts[0] - tans[0] * 3.5
 		_kart.call("set_spawn", start_pos, tans[0])
@@ -231,7 +232,6 @@ func _process(delta: float) -> void:
 func _desired_cam_pose() -> Dictionary:
 	var kp: Vector3 = _kart.global_position
 	var fwd: Vector3 = -_kart.global_transform.basis.z
-	fwd.y = 0.0
 	if fwd.length_squared() < 0.0001:
 		fwd = Vector3.RIGHT
 	fwd = fwd.normalized()

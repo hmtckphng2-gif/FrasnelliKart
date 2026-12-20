@@ -6,6 +6,10 @@ const FRASNELLI_JSON_PATH := "res://data/frasnelli_v3.json"
 var points: Array[Vector3] = []
 var tangents: Array[Vector3] = []
 var rights: Array[Vector3] = []
+var ups: Array[Vector3] = []
+var has_elevation: bool = false
+var min_elevation_y: float = 0.0
+var max_elevation_y: float = 0.0
 var widths: Array[float] = []
 var kappas: Array[float] = []
 var cum_dist: Array[float] = []
@@ -118,6 +122,8 @@ func _try_load_frasnelli_json(path: String) -> bool:
 			var d: Dictionary = item
 			var x: float = float(d.get("x_m", d.get("x", 0.0)))
 			var z: float = float(d.get("z_m", d.get("z", d.get("y", 0.0))))
+			# Elevation is opt-in: legacy x/z data remains exactly at y=0.
+			var elevation_y: float = float(d.get("y_m", d.get("elevation_m", d.get("altitude_m", 0.0))))
 			var w: float = float(d.get("width_m", d.get("width", 8.0)))
 			var k: float = float(d.get("kappa_rad_per_m", d.get("kappa", 0.0)))
 			var s: float = float(d.get("s_m", 0.0))
@@ -125,7 +131,7 @@ func _try_load_frasnelli_json(path: String) -> bool:
 			var tz: float = float(d.get("tz", 0.0))
 			var nx: float = float(d.get("nx_right", d.get("nx", 0.0)))
 			var nz: float = float(d.get("nz_right", d.get("nz", 0.0)))
-			points.append(Vector3(x, 0.0, z))
+			points.append(Vector3(x, elevation_y, z))
 			widths.append(clampf(w, 4.5, 16.0))
 			kappas.append(k)
 			json_s_m.append(s)
@@ -142,7 +148,10 @@ func _try_load_frasnelli_json(path: String) -> bool:
 				rights.append(Vector3.ZERO)
 		elif item is Array and item.size() >= 2:
 			var arr: Array = item
-			points.append(Vector3(float(arr[0]), 0.0, float(arr[1])))
+			if arr.size() >= 3:
+				points.append(Vector3(float(arr[0]), float(arr[1]), float(arr[2])))
+			else:
+				points.append(Vector3(float(arr[0]), 0.0, float(arr[1])))
 			widths.append(8.0)
 			kappas.append(0.0)
 			json_s_m.append(0.0)
@@ -229,10 +238,21 @@ func _compute_frames_and_curvature() -> void:
 	var n := points.size()
 	tangents.resize(n)
 	rights.resize(n)
+	ups.resize(n)
 	cum_dist.resize(n)
 
-	# Wenn JSON Frames (tx/tz, nx_right/nz_right) und s_m geliefert hat, diese direkt uebernehmen
-	var use_json_frames: bool = json_has_frames and json_s_m.size() == n and n > 0 and json_s_m[n - 1] > 10.0
+	min_elevation_y = INF
+	max_elevation_y = -INF
+	for point in points:
+		min_elevation_y = minf(min_elevation_y, point.y)
+		max_elevation_y = maxf(max_elevation_y, point.y)
+	if n == 0:
+		min_elevation_y = 0.0
+		max_elevation_y = 0.0
+	has_elevation = n > 1 and (max_elevation_y - min_elevation_y) > 0.02
+
+	# Existing JSON frames are planar. Recompute the complete frame when heights exist.
+	var use_json_frames: bool = (not has_elevation) and json_has_frames and json_s_m.size() == n and n > 0 and json_s_m[n - 1] > 10.0
 	if use_json_frames:
 		for i in range(n):
 			if tangents[i].length_squared() < 0.01 or rights[i].length_squared() < 0.01:
@@ -241,24 +261,32 @@ func _compute_frames_and_curvature() -> void:
 	if use_json_frames:
 		for i in range(n):
 			cum_dist[i] = json_s_m[i]
-			# tangents[i] und rights[i] wurden schon im Loader aus JSON gesetzt
+			ups[i] = Vector3.UP
 		total_length = json_s_m[n - 1] + points[n - 1].distance_to(points[0])
 	else:
-		# Fallback: Frames und Streckenlaenge selbst berechnen (Demo-Strecke oder JSON ohne Frames)
 		var dist_acc := 0.0
 		for i in range(n):
 			cum_dist[i] = dist_acc
 			var p_prev := points[posmod(i - 1, n)]
 			var p_next := points[posmod(i + 1, n)]
-			var t := p_next - p_prev
-			t.y = 0.0
-			if t.length_squared() < 0.00001:
-				t = Vector3.RIGHT
+			var tangent := p_next - p_prev
+			if not has_elevation:
+				tangent.y = 0.0
+			if tangent.length_squared() < 0.00001:
+				tangent = Vector3.RIGHT
 			else:
-				t = t.normalized()
-			tangents[i] = t
-			# Rechtsnormale in Godot (+X Ost, +Y hoch, +Z Sued)
-			rights[i] = Vector3(-t.z, 0.0, t.x).normalized()
+				tangent = tangent.normalized()
+			var right := tangent.cross(Vector3.UP)
+			if right.length_squared() < 0.00001:
+				right = Vector3(-tangent.z, 0.0, tangent.x)
+			right = right.normalized()
+			var up := right.cross(tangent).normalized()
+			if up.dot(Vector3.UP) < 0.0:
+				right = -right
+				up = -up
+			tangents[i] = tangent
+			rights[i] = right
+			ups[i] = up
 			dist_acc += points[i].distance_to(p_next)
 		total_length = dist_acc
 
@@ -295,7 +323,8 @@ func _build_ground_and_floor_collider() -> void:
 		max_x = maxf(max_x, p.x)
 		min_z = minf(min_z, p.z)
 		max_z = maxf(max_z, p.z)
-	center = Vector3((min_x + max_x) * 0.5, 0.0, (min_z + max_z) * 0.5)
+	var ground_y: float = min_elevation_y - 4.0 if has_elevation else 0.0
+	center = Vector3((min_x + max_x) * 0.5, ground_y, (min_z + max_z) * 0.5)
 	var span := maxf(max_x - min_x, max_z - min_z) + 500.0
 
 	var ground_mesh := PlaneMesh.new()
@@ -318,7 +347,7 @@ func _build_ground_and_floor_collider() -> void:
 	floor_body.name = "FloorCollider"
 	var col := CollisionShape3D.new()
 	var shape := WorldBoundaryShape3D.new()
-	shape.plane = Plane(Vector3.UP, 0.0)
+	shape.plane = Plane(Vector3.UP, ground_y)
 	col.shape = shape
 	floor_body.add_child(col)
 	add_child(floor_body)
@@ -334,22 +363,22 @@ func _build_road_mesh() -> void:
 		var i1 := posmod(i + 1, n)
 		var hw0 := widths[i] * 0.5
 		var hw1 := widths[i1] * 0.5
-		var l0 := points[i] - rights[i] * hw0 + Vector3.UP * y_road
-		var r0 := points[i] + rights[i] * hw0 + Vector3.UP * y_road
-		var l1 := points[i1] - rights[i1] * hw1 + Vector3.UP * y_road
-		var r1 := points[i1] + rights[i1] * hw1 + Vector3.UP * y_road
+		var l0 := points[i] - rights[i] * hw0 + ups[i] * y_road
+		var r0 := points[i] + rights[i] * hw0 + ups[i] * y_road
+		var l1 := points[i1] - rights[i1] * hw1 + ups[i1] * y_road
+		var r1 := points[i1] + rights[i1] * hw1 + ups[i1] * y_road
 
 		var v0 := cum_dist[i] / 8.0
 		var v1: float = (total_length if i == n - 1 else cum_dist[i1]) / 8.0
 
 		# CW-Reihenfolge von oben (+Y)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.0, v0)); st.add_vertex(l0)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.0, v1)); st.add_vertex(l1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(1.0, v1)); st.add_vertex(r1)
+		st.set_normal(ups[i]); st.set_uv(Vector2(0.0, v0)); st.add_vertex(l0)
+		st.set_normal(ups[i1]); st.set_uv(Vector2(0.0, v1)); st.add_vertex(l1)
+		st.set_normal(ups[i1]); st.set_uv(Vector2(1.0, v1)); st.add_vertex(r1)
 
 		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.0, v0)); st.add_vertex(l0)
 		st.set_normal(Vector3.UP); st.set_uv(Vector2(1.0, v1)); st.add_vertex(r1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(1.0, v0)); st.add_vertex(r0)
+		st.set_normal(ups[i]); st.set_uv(Vector2(1.0, v0)); st.add_vertex(r0)
 
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = _asphalt_tex
@@ -359,21 +388,34 @@ func _build_road_mesh() -> void:
 	mat.metallic = 0.0
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
+	var road_mesh: ArrayMesh = st.commit()
 	var road := MeshInstance3D.new()
 	road.name = "Asphalt"
-	road.mesh = st.commit()
+	road.mesh = road_mesh
 	road.material_override = mat
 	road.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(road)
 
+	# The asphalt mesh is also the drivable collision surface; the broad fallback
+	# floor remains several metres below the track to avoid fighting this collider.
+	var road_body := StaticBody3D.new()
+	road_body.name = "AsphaltCollision"
+	var road_collision := CollisionShape3D.new()
+	road_collision.shape = road_mesh.create_trimesh_shape()
+	road_body.add_child(road_collision)
+	add_child(road_body)
+
 
 func _add_quad(st: SurfaceTool, l0: Vector3, r0: Vector3, l1: Vector3, r1: Vector3) -> void:
-	st.set_normal(Vector3.UP); st.add_vertex(l0)
-	st.set_normal(Vector3.UP); st.add_vertex(l1)
-	st.set_normal(Vector3.UP); st.add_vertex(r1)
-	st.set_normal(Vector3.UP); st.add_vertex(l0)
-	st.set_normal(Vector3.UP); st.add_vertex(r1)
-	st.set_normal(Vector3.UP); st.add_vertex(r0)
+	var normal: Vector3 = (r0 - l0).cross(l1 - l0).normalized()
+	if normal.dot(Vector3.UP) < 0.0:
+		normal = -normal
+	st.set_normal(normal); st.add_vertex(l0)
+	st.set_normal(normal); st.add_vertex(l1)
+	st.set_normal(normal); st.add_vertex(r1)
+	st.set_normal(normal); st.add_vertex(l0)
+	st.set_normal(normal); st.add_vertex(r1)
+	st.set_normal(normal); st.add_vertex(r0)
 
 
 func _build_edge_lines_and_kerbs() -> void:
@@ -404,17 +446,17 @@ func _build_edge_lines_and_kerbs() -> void:
 		# Weisse Randlinien links & rechts
 		_add_quad(
 			st_white_lines,
-			p0 - r0 * (hw0 - 0.08) + Vector3.UP * y_line,
-			p0 - r0 * (hw0 - 0.08 - line_w) + Vector3.UP * y_line,
-			p1 - r1 * (hw1 - 0.08) + Vector3.UP * y_line,
-			p1 - r1 * (hw1 - 0.08 - line_w) + Vector3.UP * y_line
+			p0 - r0 * (hw0 - 0.08) + ups[i] * y_line,
+			p0 - r0 * (hw0 - 0.08 - line_w) + ups[i] * y_line,
+			p1 - r1 * (hw1 - 0.08) + ups[i1] * y_line,
+			p1 - r1 * (hw1 - 0.08 - line_w) + ups[i1] * y_line
 		)
 		_add_quad(
 			st_white_lines,
-			p0 + r0 * (hw0 - 0.08 - line_w) + Vector3.UP * y_line,
-			p0 + r0 * (hw0 - 0.08) + Vector3.UP * y_line,
-			p1 + r1 * (hw1 - 0.08 - line_w) + Vector3.UP * y_line,
-			p1 + r1 * (hw1 - 0.08) + Vector3.UP * y_line
+			p0 + r0 * (hw0 - 0.08 - line_w) + ups[i] * y_line,
+			p0 + r0 * (hw0 - 0.08) + ups[i] * y_line,
+			p1 + r1 * (hw1 - 0.08 - line_w) + ups[i1] * y_line,
+			p1 + r1 * (hw1 - 0.08) + ups[i1] * y_line
 		)
 
 		# Rot-weisse Kerbs in Kurven (automatisch ueber Kruemmung!)
@@ -429,17 +471,17 @@ func _build_edge_lines_and_kerbs() -> void:
 			# Linker & rechter Kerb
 			_add_quad(
 				target_st,
-				p0 - r0 * (hw0 + kerb_w) + Vector3.UP * y_kerb,
-				p0 - r0 * (hw0 - 0.05) + Vector3.UP * y_kerb,
-				p1 - r1 * (hw1 + kerb_w) + Vector3.UP * y_kerb,
-				p1 - r1 * (hw1 - 0.05) + Vector3.UP * y_kerb
+				p0 - r0 * (hw0 + kerb_w) + ups[i] * y_kerb,
+				p0 - r0 * (hw0 - 0.05) + ups[i] * y_kerb,
+				p1 - r1 * (hw1 + kerb_w) + ups[i1] * y_kerb,
+				p1 - r1 * (hw1 - 0.05) + ups[i1] * y_kerb
 			)
 			_add_quad(
 				target_st,
-				p0 + r0 * (hw0 - 0.05) + Vector3.UP * y_kerb,
-				p0 + r0 * (hw0 + kerb_w) + Vector3.UP * y_kerb,
-				p1 + r1 * (hw1 - 0.05) + Vector3.UP * y_kerb,
-				p1 + r1 * (hw1 + kerb_w) + Vector3.UP * y_kerb
+				p0 + r0 * (hw0 - 0.05) + ups[i] * y_kerb,
+				p0 + r0 * (hw0 + kerb_w) + ups[i] * y_kerb,
+				p1 + r1 * (hw1 - 0.05) + ups[i1] * y_kerb,
+				p1 + r1 * (hw1 + kerb_w) + ups[i1] * y_kerb
 			)
 
 	var white_mat := StandardMaterial3D.new()
@@ -480,13 +522,12 @@ func _build_start_finish_and_grid() -> void:
 	var t0 := tangents[0]
 	var r0 := rights[0]
 	var hw := widths[0] * 0.5
-	var yaw := atan2(-t0.x, -t0.z)
+	var start_basis := Basis(r0, ups[0], -t0).orthonormalized()
 
 	# Karierte Start-/Ziellinie
 	var line_root := Node3D.new()
 	line_root.name = "StartFinish"
-	line_root.position = p0 + Vector3.UP * 0.035
-	line_root.rotation.y = yaw
+	line_root.transform = Transform3D(start_basis, p0 + ups[0] * 0.035)
 	add_child(line_root)
 
 	var cols := 12
@@ -550,8 +591,7 @@ func _build_start_finish_and_grid() -> void:
 		var back_dist := 3.5 + float(s_idx) * 2.8
 		var lat_off: float = -1.8 if (s_idx % 2 == 0) else 1.8
 		var slot := Node3D.new()
-		slot.position = p0 - t0 * back_dist + r0 * lat_off + Vector3.UP * 0.025
-		slot.rotation.y = yaw
+		slot.transform = Transform3D(start_basis, p0 - t0 * back_dist + r0 * lat_off + ups[0] * 0.025)
 		add_child(slot)
 
 		var f_bar := MeshInstance3D.new()
@@ -629,13 +669,12 @@ func _build_barriers_and_trees() -> void:
 					var box := BoxShape3D.new()
 					box.size = Vector3(0.6, 1.6, wall_dist_step + 0.8)
 					col.shape = box
-					col.position = bp + Vector3.UP * 0.8
-					col.rotation.y = yaw
+					col.transform = Transform3D(Basis(r, ups[i], -t).orthonormalized(), bp + ups[i] * 0.8)
 					barrier_body.add_child(col)
 
 					# Sichtbare Schutzbande in scharfen Kurven (oder jede 2. Sektion)
 					if absf(kappas[i]) > 0.035 or (int(s / wall_dist_step) % 2 == 0):
-						var b_xf := Transform3D(Basis(Vector3.UP, yaw), bp + Vector3.UP * 0.42)
+						var b_xf := Transform3D(Basis(r, ups[i], -t).orthonormalized(), bp + ups[i] * 0.42)
 						wall_transforms.append(b_xf)
 
 		# Dekorative Low-Poly Baeume (weit ausserhalb der Strecke, extrem leicht fuer Flex 5)
