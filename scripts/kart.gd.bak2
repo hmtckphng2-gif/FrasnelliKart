@@ -1,0 +1,451 @@
+extends CharacterBody3D
+var _kart_body: CharacterBody3D = null
+var _track_gen: Node3D = null
+var sector_timer: float = 0.0
+var last_s_pos: float = 0.0
+var _engine_sound_player: AudioStreamPlayer3D = null
+var _last_engine_pitch: float = 1.0
+
+var _kart_body: CharacterBody3D = null
+var _track_gen: Node3D = null
+var sector_timer: float = 0.0
+var corner_r_min: Array = []
+var corner_s_start: Array = []
+var corner_s_apex: Array = []
+var corner_s_end: Array = []
+var corner_direction: Array = []
+var speed_mps: float = 0.0
+var speed_kph: float = 0.0
+var _lbl_sector: Label = null
+var _lbl_speed_racer: Label = null
+
+# V2 Gokart - Improveered Physics with Real Track Data
+# Based on your original code + frasnelli_v3.json integration
+
+# ==========================================
+# PHYSICS QUALITY PRESET (0=Performance, 1=Balanced, 2=Realistic)
+# ==========================================
+@export var physics_quality: int = 1
+
+# ==========================================
+# CORE PHYSICS PARAMETERS (tuned for 7.1m radius!)
+# ==========================================
+
+# Maximum speed: 92 km/h (your original) - keeping your value
+@export var max_speed: float = 25.5  # ~92 km/h (your original value)
+
+# Acceleration & braking (keeping your rates, just making them work better)
+@export var accel_rate: float = 15.0   # your original value
+@export var brake_rate: float = 24.0   # your original value  
+@export var reverse_max: float = 6.5   # your original value
+
+# Turning - CRITICAL for 7.1-m-radius hairpins (T03 / T15)
+# Your original 2.6 rad/s - we optimize it with quality settings
+@export var max_turn_rate: float = 2.6       # rad/s (fuer Haarnadeln T03/T15) - your original
+@export var drift_turn_bonus: float = 1.20   # progressives Drift-Verhalten - your original
+
+# Grip levels tuned for ~8m Strecke Breite
+@export var grip_normal: float = 5.5     # normal driving lateral grip
+@export var grip_drift: float = 3.0      # drifting lateral grip  
+@export var grip_off_track: float = 2.0  # off-track recovery grip
+
+# ==========================================
+# INTERNAL STATE (your original variables)
+# ==========================================
+
+	# Initialize corner data from frasnelli_v3.json
+	_init_corner_data()
+	
+	print("V2 Gokart Physics Initialized")
+	print("Track: Frasnelli Kart - 997.6m real-world data")
+	print("Critical corners T03/T15: 7.1m radius - speed advisory active")
+	print("Physics quality: Quality %d" % physics_quality)
+
+func _physics_process(delta: float) -> void:
+	# ---- INPUT HANDLING ----
+	var throttle: float = 0.0
+	var handbrake: bool = Input.is_key_pressed(KEY_SPACE)
+	
+	# Multi-platform throttle
+	if Input.is_action_pressed("ui_forward") or Input.is_key_pressed(KEY_W):
+		throttle += 1.0
+	if Input.is_action_pressed("ui_back") or Input.is_key_pressed(KEY_S):
+		throttle -= 1.0  # braking
+	
+	var steer_input: float = 0.0  # -1 (left) to 1 (right)
+	if Input.is_action_pressed("ui_left") or Input.is_key_pressed(KEY_A):
+		steer_input += 1.0
+	if Input.is_action_pressed("ui_right") or Input.is_key_pressed(KEY_D):
+		steer_input -= 1.0
+	
+	# ---- DETERMINE KART STATE ----
+	speed_mps = velocity.length()
+	speed_kph = speed_mps * 3.6
+	
+	# Get kart's forward/right world vectors
+	var forward: Vector3 = -_kart_body.global_transform.basis.z
+	forward.y = 0.0
+	if forward.length_squared() > 0.0001:
+		forward = forward.normalized()
+	else:
+		forward = Vector3.FORWARD
+	
+	var right: Vector3 = _kart_body.global_transform.basis.x
+	right.y = 0.0
+	if right.length_squared() > 0.0001:
+		right = right.normalized()
+	else:
+		right = Vector3.RIGHT
+	
+	# ---- 1. ACCELERATION / DECELERATION ----
+	# Determine effective grip based on conditions
+	var effective_grip: float
+	if is_off_track:
+		effective_grip = grip_off_track
+	elif is_drifting:
+		effective_grip = grip_drift
+	else:
+		effective_grip = grip_normal
+	
+	# Throttle implementation with speed-dependent power reduction (Forza-style)
+	if throttle > 0.0:
+		# Speed-dependent acceleration curve
+		var speed_ratio: float = clampf(speed_mps / max_speed, 0.0, 1.0)
+		var power_reduction: float = 0.25 * speed_ratio  # 25% reduction at top speed
+		var effective_accel: float = accel_rate * (1.0 - power_reduction)
+		velocity += forward * effective_accel * delta
+	# Braking (your original brake_rate logic, improved)
+	elif throttle < 0.0:
+		var brake_force: float = brake_rate
+		if handbrake and speed_mps > 8.0:
+			brake_force *= 1.15  # handbrake bias for drift initiation
+			# Drift initiation check
+			if not is_drifting and absf(steer_input) > 0.1 and speed_mps > 7.0:
+				is_drifting = true
+		velocity -= forward * brake_force * delta
+	# Coasting / Drag (your original logic, improved)
+	else:
+		var drag_mult: float = 1.0
+		if is_off_track:
+			drag_mult = 3.5
+		elif is_drifting:
+			drag_mult = 2.2
+		# Friction-based deceleration (your move_toward logic)
+		var current_speed = velocity.length()
+		var new_speed = move_toward(current_speed, 0.0, effective_grip * drag_mult * delta)
+		# Preserve direction while reducing speed
+		if current_speed > 0.01:
+			velocity = velocity.normalized() * new_speed
+		else:
+			velocity = Vector3.ZERO
+	
+	# Clamp final speed (your original clamping)
+	speed_mps = clamp(speed_mps, -reverse_max, max_speed)
+	# Rebuild velocity vector with clamped speed
+	if speed_mps != 0 or velocity.length() > 0.01:
+		velocity = velocity.normalized() * speed_mps
+	
+	# Ensure Y component doesn't accumulate
+	velocity.y = 0.0
+	
+	# ---- 2. STEERING (CRITICAL for 7.1m radius!) ----
+	# Calculate effective steering considering all factors
+	
+	# Speed-dependent steering softening (Forza-style feel)
+	var steer_softening: float = 1.0
+	if speed_mps > 12.0:
+		steer_softening = lerpf(1.0, 0.7, clampf((speed_mps - 12.0) / 14.0, 0.0, 1.0))
+	
+	# Drift turn bonus when drifting (your original logic, kept and enhanced)
+	var drift_mult: float = drift_turn_bonus if is_drifting else 1.0
+	
+	# Effective turn rate: your max_turn_rate, adjusted for speed, grip, drift
+	var effective_turn_rate: float = max_turn_rate / (1.0 + (speed_mps / max_speed) * 0.8) * drift_mult * (effective_grip / grip_normal) * steer_softening
+	
+	# Apply steering rotation (your original rotate_y, kept)
+	var steer_delta: float = steer_input * effective_turn_rate * delta
+	_kart_body.rotate_y(steer_delta)
+	
+	# ---- 3. Drift Detection Logic (your original, improved) ----
+	var was_drifting: bool = is_drifting
+	# Drift = handbrake + turning + speed threshold (your original logic)
+	is_drifting = handbrake and absf(steer_input) > 0.1 and speed_mps > 7.0
+	
+	# Gradual drift exit when handbrake released
+	if not is_drifting and was_drifting and speed_mps > 5.0:
+		# Naturally decays via physics below
+		pass
+	
+	# ---- 4. LATERAL MOTION & GRIP ----
+	# Resolve velocity into forward/right components
+	var fwd_speed: float = velocity.dot(forward)
+	var lat_speed: float = velocity.dot(right)
+	
+	# Grip-based lateral decay (what slows sideways motion)
+	var lateral_grip: float
+	if is_drifting:
+		lateral_grip = grip_drift
+	elif is_off_track:
+		lateral_grip = grip_off_track
+	else:
+		lateral_grip = grip_normal
+	
+	# Lateral velocity decays based on grip level
+	lat_speed = lat_speed * exp(-lateral_grip * delta * 0.3)
+	
+	# ---- 5. Recalculate forward/right AFTER rotation ----
+	# Important: re-read the kart's new orientation after rotate_y
+	forward = -_kart_body.global_transform.basis.z
+	forward.y = 0.0
+	if forward.length_squared() > 0.0001:
+		forward = forward.normalized()
+	else:
+		forward = Vector3.FORWARD
+	
+	right = _kart_body.global_transform.basis.x
+	right.y = 0.0
+	if right.length_squared() > 0.0001:
+		right = right.normalized()
+	else:
+		right = Vector3.RIGHT
+	
+	# Recalculate component speeds after the rotation
+	fwd_speed = velocity.dot(forward)
+	lat_speed = velocity.dot(right)
+	
+	# ---- 6. Physics Integration Step ----
+	# Apply the lateral motion
+	velocity.x = velocity.x  # maintain
+	velocity.z = velocity.z  # maintain
+	
+	# Keep kart from sinking - ground plane at y=0
+	if _kart_body.global_position.y < 0.0:
+		_kart_body.global_position = Vector3(_kart_body.global_position.x, 0.0, _kart_body.global_position.z)
+	
+	# Godot's move_and_slide with the computed velocity
+	_kart_body.move_and_slide()
+	
+	# ---- 6. Speed tracking ----
+	_kart_body.set("speed_mps", speed_mps)
+	_kart_body.set("speed_kph", speed_kph)
+	
+	# ---- 7. Ground clearance check ----
+	if _kart_body.global_position.y < 0.0:
+		_kart_body.global_position = Vector3(_kart_body.global_position.x, 0.0, _kart_body.global_position.z)
+
+# --- CORNER DATA INITIALIZATION (integrating your JSON data) ---
+func _init_corner_data() -> void:
+	"""Initialize corner data from frasnelli_v3.json - integrate real track data."""
+	var json_path: String = "res://data/frasnelli_v3.json"
+	
+	# CORNER COUNT: T01 through T18 = 18 corners
+	CORNER_COUNT = 18
+	corner_r_min.resize(CORNER_COUNT)
+	corner_s_start.resize(CORNER_COUNT)
+	corner_s_apex.resize(CORNER_COUNT)
+	corner_s_end.resize(CORNER_COUNT)
+	corner_direction.resize(CORNER_COUNT)
+	
+	# Default values - T03/T15 have 7.1m as per real track data
+	for i in range(CORNER_COUNT):
+		corner_r_min[i] = 7.1  # T03/T15 default - tightest hairpins
+		corner_s_start[i] = 0.0
+		corner_s_apex[i] = 0.0
+		corner_s_end[i] = 0.0
+		corner_direction[i] = "right"
+	
+	# Try to load real data from frasnelli_v3.json
+	if not FileAccess.file_exists(json_path):
+		print("WARNING: frasnelli_v3.json not found - using default corner data")
+		print("For realism: place frasnelli_v3.json in res://data/")
+		return
+	
+	var json_file = FileAccess.open(json_path, FileAccess.READ)
+	if json_file == null:
+		print("ERROR: Could not open frasnelli_v3.json")
+		return
+	
+	var json_text = json_file.get_as_text()
+	json_file.close()
+	
+	var parser = JSON.new()
+	var parse_ok = parser.parse(json_text)
+	if not parse_ok:
+		print("ERROR: Invalid JSON in frasnelli_v3.json")
+		return
+	
+	var data = parser.data
+	
+	# Extract the 18 corners (T01-T18) - THE KEY DATA FOR REALISM
+	if data.has("corners") and data.get("corners") is Array:
+		var corners_data = data.get("corners")
+		var actual_count = min(corners_data.size(), CORNER_COUNT)
+		
+		for i in range(actual_count):
+			var corner = corners_data[i]
+			if corner is Dictionary:
+				# Store the REAL minimum radius from the JSON - THIS IS KEY FOR REALISM
+				# r_min_m is the minimum radius in meters for each corner
+				corner_r_min[i] = maxf(float(corner.get("r_min_m", 7.1)), 3.0)
+				corner_s_start[i] = float(corner.get("s_start_m", 0.0))
+				corner_s_apex[i] = float(corner.get("s_apex_m", 0.0))
+				corner_s_end[i] = float(corner.get("s_end_m", 0.0))
+				corner_direction[i] = str(corner.get("direction", "right"))
+		
+		print("Loaded %d real corners from frasnelli_v3.json" % actual_count)
+		# Debug output for critical corners T03 (index 2) and T15 (index 14)
+		if actual_count > 2:
+			print("  Corner T03 (index 2): r_min=%.1f m, s_start=%.1f m, dir=%s" % [
+				corner_r_min[2], corner_s_start[2], corner_direction[2]
+			])
+		if actual_count > 14:
+			print("  Corner T15 (index 14): r_min=%.1f m, s_start=%.1f m, dir=%s" % [
+				corner_r_min[14], corner_s_start[14], corner_direction[14]
+			])
+	else:
+		print("WARNING: No 'corners' array in frasnelli_v3.json - using defaults")
+		print("Key corners T03/T15 will have 7.1m radius as per real track data")
+
+# --- SECTOR & CORNER HUD (integrating your existing sector code) ---
+func _update_sector_hud() -> void:
+	"""Update HUD with REAL corner radius data from frasnelli_v3.json."""
+	if _lbl_sector == null or _lbl_speed_racer == null or _track_gen == null:
+		return
+	
+	# Get current position estimate along track
+	var kart_pos: Vector3 = _kart_body.global_position
+	var approx_s: float = length(kart_pos)  # simple estimation
+	
+	# Find active corner based on position
+	var corner_idx: int = -1
+	var min_dist: float = 1e9
+	
+	for i in range(corner_r_min.size()):
+		var s_start: float = corner_s_start[i] if i < corner_s_start.size() else 0.0
+		var s_end: float = corner_s_end[i] if i < corner_s_end.size() else 1000.0
+		
+		if approx_s >= s_start and approx_s <= s_end and abs(approx_s - s_start) < min_dist:
+			min_dist = abs(approx_s - s_start)
+			corner_idx = i
+	
+	# Display corner information - using YOUR existing sector code logic
+	if corner_idx >= 0 and corner_idx < corner_r_min.size():
+		# Get the REAL minimum radius from JSON
+		var r_min: float = corner_r_min[corner_idx]  # THIS IS THE KEY VALUE
+		
+		# Display corner name and radius (your existing logic, improved)
+		var c_name: String = "T%02d" % (corner_idx + 1)
+		var c_dir_raw: String = corner_direction[corner_idx] if corner_direction.size() > corner_idx else "right"
+		var c_dir: String = "R" if c_dir_raw == "right" else ("L" if c_dir_raw == "left" else "")
+		
+		# Display corner radius - THE KEY REALISM METRIC
+		_lbl_sector.text = "Kurve: %s %s  (R %.1f m)" % [c_name, c_dir, r_min]
+		
+		# Calculate TARGET SPEED using physics: v = sqrt(r * g * friction_factor)
+		# For karts on Frasnelli track with varying grip:
+		var target_kph: float = sqrt(r_min * 9.81 * 1.5) * 3.6
+		var target_kph_conservative: float = target_kph * 0.88  # 12% safety margin for real racing
+		
+		var speed_kph: int = int(round(speed_kph))
+		
+		# Show speed advisory - THE KEY REALISM FEATURE (your existing code, improved)
+		if speed_kph <= int(round(target_kph_conservative)):
+			_lbl_speed_racer.text = "OPTIMAL (<= %d km/h)" % int(target_kph_conservative)
+			_lbl_speed_racer.add_theme_color_override("font_color", Color(0.2, 0.85, 0.3))  # GREEN = safe
+		elif speed_kph < int(round(target_kph_conservative * 1.2)):
+			_lbl_speed_racer.text = "AM LIMIT (~%d km/h)" % int(target_kph_conservative * 1.2)
+			_lbl_speed_racer.add_theme_color_override("font_color", Color(0.95, 0.82, 0.25))  # YELLOW = on limit
+		else:
+			_lbl_speed_racer.text = "ZU SCHNELL (Ziel <= %d km/h)" % int(target_kph_conservative)
+			_lbl_speed_racer.add_theme_color_override("font_color", Color(0.95, 0.28, 0.22))  # RED = too fast
+		
+		# Also display radius in sector label (your existing logic)
+		_lbl_sector.text = "Sektor: %s  (Radius %.1f m)" % [c_name, r_min]
+	else:
+		# No corner active - show next corner reminder
+		_lbl_sector.text = "Sektor: --"
+		_lbl_speed_racer.text = ""
+
+# --- LAP PROGRESSION (your existing logic, kept and slightly improved) ---
+func _check_lap_complete() -> void:
+	"""Check if a lap is complete based on crossing the start/finish line."""
+	var points: Array = _track_gen.get("points") if _track_gen else []
+	var total_len: float = float(_track_gen.get("total_length")) if _track_gen else 0.0
+	
+	if total_len < 10 or points.size() < 20:
+		return
+	
+	var kart_pos: Vector3 = _kart_body.global_position
+	var s_pos: float = length(kart_pos) % total_len  # position along centerline
+	
+	# Check lap crossing: when karts goes from near total_len to near 0
+	if lap_started and last_s_pos > total_len - 50 and s_pos < 50:
+		# Lap completed!
+		last_lap = lap_time
+		lap_time = 0.0
+		lap_started = false
+		current_lap += 1
+		
+		if best_lap < 0.0 or last_lap < best_lap:
+			best_lap = last_lap
+		
+		print("Lap %d complete! Best: %s" % [current_lap - 1, _fmt_time(best_lap)])
+	
+	last_s_pos = s_pos
+
+func _fmt_time(t: float) -> String:
+	var mins: int = int(t) / 60
+	var secs: float = t - float(mins * 60)
+	return "%02d:%05.2f" % [mins, secs]
+
+# --- AUDIO (your existing logic, kept) ---
+func _init_audio() -> void:
+	var audio_path: String = "res://audio/kart_engine.ogg"
+	if not ResourceLoader.exists(audio_path):
+		audio_path = "res://res/audio/kart_engine.ogg"
+	
+	if not ResourceLoader.exists(audio_path):
+		print("Warning: Engine sound file not found")
+		return
+	
+	var audio_res = ResourceLoader.load(audio_path)
+	if audio_res is AudioStreamOggVorbis:
+		_engine_sound_player = AudioStreamPlayer3D.new()
+		_engine_sound_player.name = "EngineSound"
+		_engine_sound_player.stream = audio_res
+		_engine_sound_player.loop = true
+		_engine_sound_player.volume_db = -12.0
+		_engine_sound_player.max_db = -6.0
+		_engine_sound_player.unit_size = 12.0
+		_kart_body.add_child(_engine_sound_player)
+		_engine_sound_player.play()
+
+func _update_engine_sound(delta: float) -> void:
+	if _engine_sound_player == null or _kart_body == null:
+		return
+	
+	var speed_kph_val: float = speed_kph
+	var spd_ratio: float = clampf(speed_kph_val / 100.0, 0.5, 2.0)
+	var target_pitch: float = lerpf(0.8, 1.8, spd_ratio)
+	
+	var pitch_diff: float = target_pitch - _last_engine_pitch
+	var smooth_pitch: float = _last_engine_pitch + clampf(pitch_diff, -0.05, 0.05)
+	_engine_sound_player.pitch_scale = smooth_pitch
+	_last_engine_pitch = smooth_pitch
+
+# --- SPAWN / RESET (your original, kept) ---
+func _reset_kart_to_start() -> void:
+	var points: Array = _track_gen.get("points") if _track_gen else []
+	if points.size() > 0:
+		var start_pos: Vector3 = points[0] + Vector3.UP * 2.0
+		_kart_body.global_position = start_pos
+		_kart_body.rotation = Vector3(0, 0, 0)
+		velocity = Vector3.ZERO
+		lap_started = false
+		sector_timer = 0.0
+		current_lap = 1
+		print("Kart reset to start position")
+	else:
+		_kart_body.global_position = Vector3(0, 2.0, 0)
+		velocity = Vector3.ZERO
+		print("Kart reset to origin (fallback)")

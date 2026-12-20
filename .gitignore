@@ -1,0 +1,20 @@
+# Godot 4 Cache & Logs
+.godot/
+*.tmp
+*.log
+
+# Lokale Exporte & Archive
+builds/
+export/
+*.exe
+*.pck
+*.zip
+
+# Systemdateien
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Lokale Secrets / Agent-Umgebungen
+.env
+.env.*

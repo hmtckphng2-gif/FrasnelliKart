@@ -1,0 +1,19 @@
+FrasnelliKart — Ready-to-Play Godot-4-Projekt (inkl. frasnelli_v3.json & Bugfixes)
+=================================================================================
+
+1. Diese ZIP-Datei komplett entpacken (Rechtsklick -> Alle extrahieren).
+2. In Godot 4 (Projektmanager) auf 'Importieren' klicken.
+3. Die Datei FrasnelliKart/project.godot auswaehlen -> 'Importieren & Bearbeiten'.
+4. Beim ersten Oeffnen kurz warten, bis Godot Texturen und Sound importiert hat.
+5. Im Editor oben rechts auf Play klicken (oder Taste F5 druecken) -> direkt fahren!
+
+Hinweis: Die echte 1:1-Strecke (data/frasnelli_v3.json, 998 Punkte, Kurven T01-T18)
+sowie der Motorsound (res/audio/kart_engine.ogg) sind bereits fertig eingebunden.
+
+Steuerung:
+- W / Pfeil hoch   : Gas
+- S / Pfeil runter : Bremse / Rueckwaerts
+- A/D oder Pfeile  : Lenken
+- Leertaste        : Drift (fuer enge Haarnadeln wie T03 / T15)
+- C                : Kamera wechseln (3 Ansichten)
+- R                : Zurueck zum Start

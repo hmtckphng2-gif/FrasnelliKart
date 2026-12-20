@@ -1,0 +1,29 @@
+[gd_scene format=3 uid="uid://cvdyyelf5g0d"]
+
+[ext_resource type="Script" uid="uid://q7i0w6exvqkw" path="res://scripts/main.gd" id="1"]
+[ext_resource type="Script" uid="uid://bvpbynr8hj72c" path="res://scripts/track_generator.gd" id="2"]
+[ext_resource type="Script" uid="uid://defsab2t0kseu" path="res://scripts/kart.gd" id="3"]
+
+[node name="Main" type="Node3D" unique_id=136152044]
+script = ExtResource("1")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=626649416]
+transform = Transform3D(0.7880108, -0.4575257, 0.41195792, 0, 0.66913056, 0.74314487, -0.6156615, -0.58560616, 0.5272821, 0, 0, 0)
+light_color = Color(1, 0.97, 0.91, 1)
+light_energy = 1.15
+shadow_enabled = true
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=273417891]
+
+[node name="TrackGenerator" type="Node3D" parent="." unique_id=1832030040]
+script = ExtResource("2")
+
+[node name="Kart" type="CharacterBody3D" parent="." unique_id=1749190281]
+script = ExtResource("3")
+
+[node name="ChaseCamera" type="Camera3D" parent="." unique_id=1016307203]
+current = true
+fov = 68.0
+far = 1200.0
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=1790717752]
